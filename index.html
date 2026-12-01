@@ -13800,15 +13800,33 @@ function calcProjectionCalendarCut(monthKey, storeList){
   const storeSet = new Set((storeList && storeList.length ? storeList : state.stores).map(s=>String(s).trim().toUpperCase()));
   const rowStore = (r)=> String((r && r.store) || '').trim().toUpperCase();
 
+  // Venta diaria del mes por tienda/dia. La fuente principal (con filtro PANINI) puede
+  // venir recortada a las ultimas semanas del detalle (ej. sin el dia 1); los dias que
+  // le falten se completan con la venta diaria completa para no subestimar el mes.
+  const dayStamp = d => d.getFullYear()*10000 + (d.getMonth()+1)*100 + d.getDate();
+  const monthDays = new Map(); // `${store}|${yyyymmdd}` -> {d, v}
+  const addMonthRows = (rows, onlyMissing) => {
+    const before = onlyMissing ? new Set(monthDays.keys()) : null;
+    (Array.isArray(rows) ? rows : []).forEach(r => {
+      const st = rowStore(r);
+      if(!storeSet.has(st)) return;
+      const d0 = r && r.d instanceof Date ? r.d : null;
+      if(!d0 || isNaN(d0)) return;
+      if(d0.getFullYear()!==year || d0.getMonth()!==(month-1)) return;
+      const k = st + '|' + dayStamp(d0);
+      if(before && before.has(k)) return;
+      const cur = monthDays.get(k) || {d: dateOnly(d0), v: 0};
+      cur.v += Number(r.sales ?? 0) || 0;
+      monthDays.set(k, cur);
+    });
+  };
+  addMonthRows(currentRows, false);
+  [historicalRows, legacyFallbackRows, state._paniniRawDailySalesRows].forEach(rows => {
+    if(Array.isArray(rows) && rows !== currentRows) addMonthRows(rows, true);
+  });
+
   let maxDate = null;
-  for(const r of currentRows){
-    if(!storeSet.has(rowStore(r))) continue;
-    const d = r.d;
-    if(!(d instanceof Date) || isNaN(d)) continue;
-    if(d.getFullYear()===year && d.getMonth()===(month-1) && d <= monthEnd){
-      if(!maxDate || d > maxDate) maxDate = d;
-    }
-  }
+  monthDays.forEach(({d}) => { if(d <= monthEnd && (!maxDate || d > maxDate)) maxDate = d; });
   if(!maxDate) return null;
 
   let cutDate = null;
@@ -13829,16 +13847,10 @@ function calcProjectionCalendarCut(monthKey, storeList){
 
   let salesMTD = 0;
   let salesActualMTD = 0;
-  for(const r of currentRows){
-    if(!storeSet.has(rowStore(r))) continue;
-    const d = r.d;
-    if(!(d instanceof Date) || isNaN(d)) continue;
-    if(d.getFullYear()===year && d.getMonth()===(month-1)){
-      const v = Number(r.sales ?? 0) || 0;
-      if(d <= cutDate) salesMTD += v;
-      if(d <= maxDate) salesActualMTD += v;
-    }
-  }
+  monthDays.forEach(({d, v}) => {
+    if(d <= cutDate) salesMTD += v;
+    if(d <= maxDate) salesActualMTD += v;
+  });
 
   const lyYear = year - 1;
   const lyMonthStart = new Date(lyYear, month-1, 1);
