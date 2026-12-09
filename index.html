@@ -13178,6 +13178,13 @@ try{
       const arr = Array.isArray(bucket?.[prop]) && bucket[prop].length ? bucket[prop].slice() : (state.months || []).slice();
       const sorter = (a,b)=> type === 'month' ? String(a).localeCompare(String(b)) : (isoWeekNum(a) - isoWeekNum(b));
       const sorted = arr.sort(sorter);
+      /* AMPM FIX — con filtros de tabla (Categoría, Marca, etc.) solo graficar semanas del cubo detallado,
+         que es donde esos filtros existen. Evita mezclar semanas filtradas con semanas sin filtrar. */
+      if (scope === 'sales' && chartXfWeeklyStrict('ventas')){
+        const covered = chartXfWeekCoverage();
+        const kept = sorted.filter(p => covered.has(String(p || '').trim()));
+        if (kept.length) sorted.splice(0, sorted.length, ...kept);
+      }
       const maxItems = type === 'month' ? 15 : 25;
       if (!sorted.length) return sorted;
       const rawAnchor = String(el('currentMonth')?.value || '').trim();
@@ -13235,6 +13242,22 @@ try{
       });
       return found ? total : null;
     }
+    function chartXfWeekCoverage(){
+      const rows = Array.isArray(state.cuboSalesRows) ? state.cuboSalesRows : [];
+      if (state._chartXfWeekCoverageSrc === rows && state._chartXfWeekCoverage instanceof Set) return state._chartXfWeekCoverage;
+      const set = new Set();
+      rows.forEach(r => { const k = r && r.ym ? String(r.ym).trim() : ''; if (k) set.add(k); });
+      state._chartXfWeekCoverageSrc = rows;
+      state._chartXfWeekCoverage = set;
+      return set;
+    }
+    function chartXfWeeklyStrict(tab){
+      try{
+        if (chartLongPeriodType() !== 'week') return false;
+        if (!chartXfSummaryShouldLead(tab)) return false;
+        return chartXfWeekCoverage().size > 0;
+      }catch(_e){ return false; }
+    }
     function getChartSalesValue(store, periodKey){
       const st = String(store || '').trim().toUpperCase();
       if(typeof isMonthlyReport === 'function' && isMonthlyReport() && typeof ventasMonthlyCalendarAuthorityAllowed === 'function' && ventasMonthlyCalendarAuthorityAllowed()){
@@ -13247,6 +13270,14 @@ try{
       const mapV = state._xfSummary?.ventas?.totalByStore || null;
       const summaryFirst = chartXfSummaryShouldLead('ventas');
       if (summaryFirst && mapV && strictMapHas(mapV, st, periodKey)) return strictMapGet(mapV, st, periodKey);
+      /* AMPM FIX — drill-down por categoría/marca/etc. (semanal):
+         Chart_Sales_Periods solo trae Tienda × Día, sin Categoría. Si hay filtros de tabla activos
+         no se puede caer a ese histórico (mostraba venta de TODAS las categorías en S26–S38).
+         Semana dentro del cubo detallado => valor filtrado (0 si no hubo venta).
+         Semana fuera del cubo => null (sin dato filtrable). */
+      if (chartXfWeeklyStrict('ventas')){
+        return chartXfWeekCoverage().has(String(periodKey || '').trim()) ? (mapV ? Number(strictMapGet(mapV, st, periodKey) || 0) : 0) : null;
+      }
       const type = chartLongPeriodType();
       const historical = getChartSelectedDaysValue('sales', type, st, periodKey);
       if(historical != null) return historical;
