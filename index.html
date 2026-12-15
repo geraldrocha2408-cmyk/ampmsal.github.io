@@ -4861,7 +4861,75 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       try{ window.dispatchEvent(new Event('ampm:refresh')); }catch(_e){}
       if(submit){ submit.disabled = false; submit.textContent = 'Entrar al reporte'; }
       setMsg('', true);
+      setTimeout(autoLoadPublishedCube, 1200);
     }, 80);
+  }
+  /* AMPM: carga automática del cubo publicado al entrar (si está actualizado).
+     "Actualizado" = el servidor (GitHub Pages) reporta Last-Modified de hoy o de ayer.
+     El botón "Cargar cubo publicado" queda como respaldo. Desactivar con ?autocubo=0 */
+  var autoCubeStarted = false;
+  function autoCubeNote(text, ok){
+    try{
+      var box = el('ampmAutoCubeNote');
+      if(!box){
+        var anchor = el('filenameStatus');
+        if(!anchor || !anchor.parentNode) return;
+        box = document.createElement('div');
+        box.id = 'ampmAutoCubeNote';
+        box.className = 'fieldHint';
+        box.style.marginTop = '6px';
+        box.style.fontWeight = '700';
+        anchor.parentNode.insertBefore(box, anchor.nextSibling);
+      }
+      box.style.color = ok ? '#0f766e' : '#b45309';
+      box.textContent = text;
+    }catch(_e){}
+  }
+  function autoCubeFmt(d){
+    try{ return d.toLocaleString('es', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }); }
+    catch(_e){ return d.toISOString(); }
+  }
+  function autoCubeIsFresh(d){
+    var now = new Date();
+    var since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    return d.getTime() >= since.getTime();
+  }
+  async function autoLoadPublishedCube(){
+    if(autoCubeStarted) return;
+    autoCubeStarted = true;
+    try{
+      if(!location || !/^https?:$/.test(location.protocol)) return;
+      var params = new URLSearchParams(location.search || '');
+      if(params.get('autocubo') === '0') return;
+      var btn = el('remoteLoadBtn');
+      var inp = el('remoteDataUrl');
+      if(!btn || !inp) return;
+      var url = String(inp.value || '').trim();
+      if(!url) return;
+      var fname = el('filename');
+      if(fname && String(fname.textContent || '').trim() !== url) return; /* el usuario ya eligió otra fuente */
+      var lastMod = null;
+      try{
+        var resp = await fetch(url, { method:'HEAD', cache:'no-store' });
+        if(!resp.ok){
+          autoCubeNote('No se encontró el cubo publicado (' + resp.status + '). Usá "Cargar cubo publicado" o subí el Excel local.', false);
+          return;
+        }
+        var h = resp.headers.get('Last-Modified');
+        if(h){ var d = new Date(h); if(!isNaN(d.getTime())) lastMod = d; }
+      }catch(err){
+        console.warn('AMPM autocubo: no se pudo verificar el cubo publicado', err);
+        autoCubeNote('No se pudo verificar el cubo publicado. Usá "Cargar cubo publicado".', false);
+        return;
+      }
+      if(fname && String(fname.textContent || '').trim() !== url) return;
+      if(lastMod && !autoCubeIsFresh(lastMod)){
+        autoCubeNote('El cubo publicado es del ' + autoCubeFmt(lastMod) + ' y no está actualizado, por eso no se cargó solo. Podés cargarlo igual con "Cargar cubo publicado".', false);
+        return;
+      }
+      autoCubeNote(lastMod ? ('Cubo actualizado (publicado ' + autoCubeFmt(lastMod) + ') · cargado automáticamente.') : 'Cubo publicado cargado automáticamente.', true);
+      btn.click();
+    }catch(e){ console.warn('AMPM autocubo falló', e); }
   }
   function unlock(user){
     saveSession(user);
