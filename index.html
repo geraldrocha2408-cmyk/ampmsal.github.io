@@ -4864,10 +4864,16 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       setTimeout(autoLoadPublishedCube, 1200);
     }, 80);
   }
-  /* AMPM: carga automática del cubo publicado al entrar (si está actualizado).
-     "Actualizado" = el servidor (GitHub Pages) reporta Last-Modified de hoy o de ayer.
-     El botón "Cargar cubo publicado" queda como respaldo. Desactivar con ?autocubo=0 */
-  var autoCubeStarted = false;
+  /* AMPM: cubo publicado automático.
+     - Al entrar (login o sesión guardada) carga solo el cubo publicado.
+     - Muestra "Datos actualizados hasta <fecha de corte>".
+     - El cubo se publica lunes a sábado antes de las 8:30 a. m. Si el cubo cargado es
+       anterior a la última publicación esperada, revisa (solo la fecha del archivo, sin
+       descargarlo) cada 10 min y, apenas haya uno nuevo, lo carga solo.
+     - El botón "Cargar cubo publicado" queda como respaldo. Desactivar con ?autocubo=0 */
+  var AUTO_CUBE_HOUR = 8, AUTO_CUBE_MIN = 30;           /* hora límite de publicación */
+  var AUTO_CUBE_CHECK_MS = 10 * 60 * 1000;               /* separación entre revisiones */
+  var autoCube = { started:false, url:'', loadedMod:null, pendingMod:null, busy:false, lastCheck:0, timer:null, cutoff:null };
   function autoCubeNote(text, ok){
     try{
       var box = el('ampmAutoCubeNote');
@@ -4885,18 +4891,104 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       box.textContent = text;
     }catch(_e){}
   }
+  function autoCubeFmtDay(d){
+    try{ return d.toLocaleDateString('es', { weekday:'long', day:'numeric', month:'short', year:'numeric' }); }
+    catch(_e){ return d.toISOString().slice(0,10); }
+  }
   function autoCubeFmt(d){
-    try{ return d.toLocaleString('es', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }); }
+    try{ return d.toLocaleString('es', { day:'numeric', month:'short', hour:'numeric', minute:'2-digit' }); }
     catch(_e){ return d.toISOString(); }
   }
-  function autoCubeIsFresh(d){
-    var now = new Date();
-    var since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-    return d.getTime() >= since.getTime();
+  /* Inicio (00:00) del último día de publicación cuya hora límite ya pasó (lunes a sábado). */
+  function autoCubeExpectedDay(now){
+    now = now || new Date();
+    var d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var limit = new Date(d.getFullYear(), d.getMonth(), d.getDate(), AUTO_CUBE_HOUR, AUTO_CUBE_MIN);
+    if(now < limit) d.setDate(d.getDate() - 1);
+    while(d.getDay() === 0) d.setDate(d.getDate() - 1);   /* domingo no se publica */
+    return d;
+  }
+  function autoCubeIsCurrent(mod){
+    if(!mod) return true;   /* sin fecha del servidor no se puede saber: se asume vigente */
+    return mod.getTime() >= autoCubeExpectedDay().getTime();
+  }
+  function autoCubeActive(){
+    if(!autoCube.url) return false;
+    var fname = el('filename');
+    return !fname || String(fname.textContent || '').trim() === autoCube.url;
+  }
+  async function autoCubeHead(){
+    var resp = await fetch(autoCube.url, { method:'HEAD', cache:'no-store' });
+    if(!resp.ok) throw new Error('HTTP ' + resp.status);
+    var h = resp.headers.get('Last-Modified');
+    if(!h) return null;
+    var d = new Date(h);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  function autoCubeLoad(mod){
+    var btn = el('remoteLoadBtn');
+    if(!btn || autoCube.busy) return;
+    autoCube.pendingMod = mod || null;
+    autoCube.busy = true;
+    setTimeout(function(){ autoCube.busy = false; }, 5 * 60 * 1000);   /* por si la carga falla */
+    btn.click();
+  }
+  function autoCubeRefreshNote(){
+    if(!autoCubeActive()) return;
+    var txt = autoCube.cutoff ? ('Datos actualizados hasta el ' + autoCubeFmtDay(autoCube.cutoff)) : 'Cubo publicado cargado';
+    if(autoCube.loadedMod) txt += ' · publicado ' + autoCubeFmt(autoCube.loadedMod);
+    if(autoCubeIsCurrent(autoCube.loadedMod)){
+      autoCubeNote(txt + '.', true);
+    }else{
+      autoCubeNote(txt + '. El cubo de hoy aún no está publicado; se cargará solo apenas esté.', false);
+    }
+  }
+  async function autoCubeTick(force){
+    try{
+      if(!autoCubeActive() || autoCube.busy) return;
+      if(autoCubeIsCurrent(autoCube.loadedMod)) return;   /* ya está al día: no consulta nada */
+      var now = Date.now();
+      if(!force && now - autoCube.lastCheck < AUTO_CUBE_CHECK_MS) return;
+      autoCube.lastCheck = now;
+      var mod = await autoCubeHead();
+      if(mod && (!autoCube.loadedMod || mod.getTime() > autoCube.loadedMod.getTime())){
+        autoCubeNote('Hay un cubo nuevo publicado (' + autoCubeFmt(mod) + ') · actualizando…', true);
+        autoCubeLoad(mod);
+      }
+    }catch(err){ console.warn('AMPM autocubo: revisión falló', err); }
+  }
+  function autoCubeStartWatch(){
+    if(autoCube.timer) return;
+    autoCube.timer = setInterval(function(){ autoCubeTick(false); }, 60 * 1000);   /* solo cálculo local; consulta cada 10 min si hace falta */
+    document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'visible') autoCubeTick(false); });
+    window.addEventListener('focus', function(){ autoCubeTick(false); });
+  }
+  function autoCubeBindEvents(){
+    window.addEventListener('ampm:fileloaded', function(ev){
+      var det = (ev && ev.detail) || {};
+      var name = String(det.workbookName || '').trim();
+      autoCube.busy = false;
+      if(!autoCube.url || name !== autoCube.url){ autoCube.cutoff = null; return; }   /* Excel local: no se toca */
+      autoCube.cutoff = det.dataCutoff ? new Date(det.dataCutoff) : null;
+      if(autoCube.cutoff && isNaN(autoCube.cutoff.getTime())) autoCube.cutoff = null;
+      if(autoCube.pendingMod){
+        autoCube.loadedMod = autoCube.pendingMod;
+        autoCube.pendingMod = null;
+        autoCubeRefreshNote();
+      }else{
+        autoCubeHead().then(function(m){ autoCube.loadedMod = m; }).catch(function(){}).then(autoCubeRefreshNote);
+      }
+    });
+    document.addEventListener('click', function(ev){
+      try{
+        var t = ev.target && ev.target.closest ? ev.target.closest('#remoteLoadBtn') : null;
+        if(t && ev.isTrusted){ autoCube.pendingMod = null; }
+      }catch(_e){}
+    }, true);
   }
   async function autoLoadPublishedCube(){
-    if(autoCubeStarted) return;
-    autoCubeStarted = true;
+    if(autoCube.started) return;
+    autoCube.started = true;
     try{
       if(!location || !/^https?:$/.test(location.protocol)) return;
       var params = new URLSearchParams(location.search || '');
@@ -4906,29 +4998,21 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       if(!btn || !inp) return;
       var url = String(inp.value || '').trim();
       if(!url) return;
-      var fname = el('filename');
-      if(fname && String(fname.textContent || '').trim() !== url) return; /* el usuario ya eligió otra fuente */
-      var lastMod = null;
-      try{
-        var resp = await fetch(url, { method:'HEAD', cache:'no-store' });
-        if(!resp.ok){
-          autoCubeNote('No se encontró el cubo publicado (' + resp.status + '). Usá "Cargar cubo publicado" o subí el Excel local.', false);
-          return;
-        }
-        var h = resp.headers.get('Last-Modified');
-        if(h){ var d = new Date(h); if(!isNaN(d.getTime())) lastMod = d; }
-      }catch(err){
+      autoCube.url = url;
+      autoCubeBindEvents();
+      if(!autoCubeActive()) return;   /* el usuario ya eligió otra fuente */
+      var mod = null;
+      try{ mod = await autoCubeHead(); }
+      catch(err){
         console.warn('AMPM autocubo: no se pudo verificar el cubo publicado', err);
         autoCubeNote('No se pudo verificar el cubo publicado. Usá "Cargar cubo publicado".', false);
         return;
       }
-      if(fname && String(fname.textContent || '').trim() !== url) return;
-      if(lastMod && !autoCubeIsFresh(lastMod)){
-        autoCubeNote('El cubo publicado es del ' + autoCubeFmt(lastMod) + ' y no está actualizado, por eso no se cargó solo. Podés cargarlo igual con "Cargar cubo publicado".', false);
-        return;
-      }
-      autoCubeNote(lastMod ? ('Cubo actualizado (publicado ' + autoCubeFmt(lastMod) + ') · cargado automáticamente.') : 'Cubo publicado cargado automáticamente.', true);
-      btn.click();
+      if(!autoCubeActive()) return;
+      autoCube.lastCheck = Date.now();
+      autoCubeNote('Cargando cubo publicado' + (mod ? ' (' + autoCubeFmt(mod) + ')' : '') + '…', true);
+      autoCubeLoad(mod);
+      autoCubeStartWatch();
     }catch(e){ console.warn('AMPM autocubo falló', e); }
   }
   function unlock(user){
@@ -31560,7 +31644,22 @@ renderShareTable({
           detail:{
             workbookName: state.__hallWorkbookName || (sourceLabel || ''),
             currentMonth: el('currentMonth')?.value || '',
-            stores: Array.isArray(state.stores) ? state.stores.slice() : []
+            stores: Array.isArray(state.stores) ? state.stores.slice() : [],
+            dataCutoff: (function(){
+              try{
+                const ranges = state.metricDateRanges instanceof Map ? state.metricDateRanges : null;
+                if(!ranges || !ranges.size) return null;
+                let maxSales = null, maxAny = null;
+                ranges.forEach((v, k) => {
+                  const d = v && v.max instanceof Date ? v.max : null;
+                  if(!d || isNaN(d.getTime())) return;
+                  if(!maxAny || d > maxAny) maxAny = d;
+                  if(String(k).indexOf('SALES|') === 0 && (!maxSales || d > maxSales)) maxSales = d;
+                });
+                const out = maxSales || maxAny;
+                return out ? out.toISOString() : null;
+              }catch(_e){ return null; }
+            })()
           }
         }));
       }catch(e){ console.warn('ampm:fileloaded dispatch failed', e); }
