@@ -4937,6 +4937,7 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
     if(!autoCubeActive()) return;
     var txt = autoCube.cutoff ? ('Datos actualizados hasta el ' + autoCubeFmtDay(autoCube.cutoff)) : 'Cubo publicado cargado';
     if(autoCube.loadedMod) txt += ' · publicado ' + autoCubeFmt(autoCube.loadedMod);
+    if(window.__ampmCubeFromCache) txt += ' · abierto desde este equipo, sin descargar';
     if(autoCubeIsCurrent(autoCube.loadedMod)){
       autoCubeNote(txt + '.', true);
     }else{
@@ -4945,15 +4946,18 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
   }
   async function autoCubeTick(force){
     try{
-      if(!autoCubeActive() || autoCube.busy) return;
+      if(!autoCubeActive() || autoCube.busy || autoCube.newerAvailable) return;
+      if(!autoCube.cutoff && !autoCube.loadedMod) return;   /* todavía no se ha cargado nada */
       if(autoCubeIsCurrent(autoCube.loadedMod)) return;   /* ya está al día: no consulta nada */
       var now = Date.now();
       if(!force && now - autoCube.lastCheck < AUTO_CUBE_CHECK_MS) return;
       autoCube.lastCheck = now;
       var mod = await autoCubeHead();
       if(mod && (!autoCube.loadedMod || mod.getTime() > autoCube.loadedMod.getTime())){
-        autoCubeNote('Hay un cubo nuevo publicado (' + autoCubeFmt(mod) + ') · actualizando…', true);
-        autoCubeLoad(mod);
+        /* Sin recarga automática: solo avisa. El usuario decide cuándo pulsar el botón. */
+        autoCubeNote('Hay un cubo nuevo publicado (' + autoCubeFmt(mod) + '). Pulsá "Cargar cubo publicado" para verlo.', false);
+        autoCube.loadedMod = mod;   /* no volver a consultar hasta la próxima publicación */
+        autoCube.newerAvailable = true;
       }
     }catch(err){ console.warn('AMPM autocubo: revisión falló', err); }
   }
@@ -4971,6 +4975,7 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       if(!autoCube.url || name !== autoCube.url){ autoCube.cutoff = null; return; }   /* Excel local: no se toca */
       autoCube.cutoff = det.dataCutoff ? new Date(det.dataCutoff) : null;
       if(autoCube.cutoff && isNaN(autoCube.cutoff.getTime())) autoCube.cutoff = null;
+      autoCube.newerAvailable = false;
       if(autoCube.pendingMod){
         autoCube.loadedMod = autoCube.pendingMod;
         autoCube.pendingMod = null;
@@ -5010,8 +5015,8 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       }
       if(!autoCubeActive()) return;
       autoCube.lastCheck = Date.now();
-      autoCubeNote('Cargando cubo publicado' + (mod ? ' (' + autoCubeFmt(mod) + ')' : '') + '…', true);
-      autoCubeLoad(mod);
+      /* Ya no se carga solo (pedido del usuario): solo informa qué cubo hay publicado. */
+      autoCubeNote('Cubo publicado disponible' + (mod ? ' (' + autoCubeFmt(mod) + ')' : '') + '. Pulsá "Cargar cubo publicado" para ver los datos.', true);
       autoCubeStartWatch();
     }catch(e){ console.warn('AMPM autocubo falló', e); }
   }
@@ -31375,15 +31380,75 @@ renderShareTable({
         return false;
       }
     }
+    const AMPM_CUBE_CACHE_NAME = 'ampm-cubo-publicado-v1';
+    function ampmCubeCacheUrl(url){
+      try{ return new URL(url, location.href).href; }catch(_e){ return String(url || ''); }
+    }
+    function ampmCubeKeyFromHeaders(headers){
+      try{
+        const lm = headers.get('Last-Modified') || '';
+        const etag = headers.get('ETag') || '';
+        const len = headers.get('Content-Length') || '';
+        if(!lm && !etag) return null;
+        return [lm, etag, len].join('|');
+      }catch(_e){ return null; }
+    }
+    async function ampmCubeRemoteKey(url){
+      try{
+        const r = await fetch(url, { method:'HEAD', cache:'no-store' });
+        if(!r.ok) return null;
+        return ampmCubeKeyFromHeaders(r.headers);
+      }catch(_e){ return null; }
+    }
+    async function ampmCubeCacheGet(url, key){
+      if(!key || typeof caches === 'undefined') return null;
+      try{
+        const c = await caches.open(AMPM_CUBE_CACHE_NAME);
+        const r = await c.match(ampmCubeCacheUrl(url));
+        if(!r || r.headers.get('x-ampm-key') !== key) return null;
+        const b = await r.arrayBuffer();
+        return (b && b.byteLength) ? b : null;
+      }catch(err){ console.warn('AMPM cache cubo: lectura falló', err); return null; }
+    }
+    function ampmCubeCachePut(url, key, buffer){
+      if(!key || typeof caches === 'undefined' || !buffer) return;
+      try{
+        const blob = new Blob([buffer], { type:'application/octet-stream' });   /* copia antes de procesar */
+        (async function(){
+          try{
+            const c = await caches.open(AMPM_CUBE_CACHE_NAME);
+            const keys = await c.keys();
+            await Promise.all(keys.map(k => c.delete(k)));   /* solo se guarda el último cubo */
+            await c.put(ampmCubeCacheUrl(url), new Response(blob, { headers:{ 'x-ampm-key': key, 'Content-Type':'application/octet-stream' } }));
+          }catch(err){ console.warn('AMPM cache cubo: no se pudo guardar', err); }
+        })();
+      }catch(err){ console.warn('AMPM cache cubo: no se pudo guardar', err); }
+    }
     async function parseWorkbookFromRemoteUrl(rawUrl){
       const finalUrl = normalizeRemoteDataUrl(rawUrl);
       if(!finalUrl) throw new Error('Pegá un link público válido.');
-      setLoadingProgress(14, 'Descargando archivo…', 'El link puede ser .xlsx o una salida web pública.');
+      /* AMPM: el cubo descargado se guarda en este navegador (Cache API) junto con su fecha
+         de publicación. Al volver a abrir el link, si GitHub reporta la misma fecha, se usa
+         la copia guardada y no se vuelve a descargar. Solo se descarga cuando hay uno nuevo. */
+      window.__ampmCubeFromCache = false;
+      setLoadingProgress(10, 'Revisando si el cubo cambió…', 'Si es el mismo de la última vez, se abre desde este equipo sin descargarlo.');
       await uiYield(20);
-      const resp = await fetch(finalUrl, { cache:'no-store' });
-      if(!resp.ok) throw new Error(`No pude descargar el archivo (${resp.status}).`);
-      const buffer = await resp.arrayBuffer();
-      if(!buffer || !buffer.byteLength) throw new Error('El link no devolvió contenido.');
+      const headKey = await ampmCubeRemoteKey(finalUrl);
+      let buffer = headKey ? await ampmCubeCacheGet(finalUrl, headKey) : null;
+      if(buffer){
+        window.__ampmCubeFromCache = true;
+        setLoadingProgress(14, 'Abriendo cubo guardado en este equipo…', 'Es el mismo cubo publicado; no se descargó de nuevo.');
+        await uiYield(20);
+      }else{
+        setLoadingProgress(14, 'Descargando archivo…', 'El link puede ser .xlsx o una salida web pública.');
+        await uiYield(20);
+        const resp = await fetch(finalUrl, { cache:'no-store' });
+        if(!resp.ok) throw new Error(`No pude descargar el archivo (${resp.status}).`);
+        buffer = await resp.arrayBuffer();
+        if(!buffer || !buffer.byteLength) throw new Error('El link no devolvió contenido.');
+        const getKey = ampmCubeKeyFromHeaders(resp.headers) || headKey;
+        ampmCubeCachePut(finalUrl, getKey, buffer);
+      }
       if(looksLikeJsonBuffer(buffer)){
         let payload = null;
         try{
