@@ -7587,15 +7587,18 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       const key = isMonthKey(raw) ? raw : (normalizeYm(raw) || raw);
       const idx = apsIndex();
       let list = apsStoreKeys(stores);
-      if(/^\d{4}-\d{2}-\d{2}$/.test(raw)) return list.reduce((n, s) => n + Number(idx.day.get(`${s}|${raw}`) || 0), 0);
+      if(/^\d{4}-\d{2}-\d{2}$/.test(raw)) return list.reduce((n, s) => n + (idx.day.get(`${s}|${raw}`) > 0 ? 1 : 0), 0);
       const xs = opts.ownStore ? [] : apsXf(opts.tab, 'store');
       if(xs.length) list = list.filter(s => xs.includes(s));
       const sets = [opts.dows ? opts.dows.map(String) : [], parseDowFilterValues(getGlobalDowFilter()).map(String), apsXf(opts.tab, 'dow')].filter(a => a.length);
       const dows = sets.length ? [1,2,3,4,5,6,7].filter(d => sets.every(a => a.includes(String(d)))) : null;
+      /* Un solo día: cada tienda que vendió cuenta 1 (venta real del día). Las fracciones
+         de día (aperturas parciales) solo aplican a semana, mes y acumulados de varios días. */
+      const oneDay = !!dows && dows.length === 1 && !isMonthKey(key);
       let total = 0;
       list.forEach(store => {
         const a = idx.map.get(`${store}|${key}`);
-        if(a) total += dows ? dows.reduce((n,d) => n + a[d], 0) : a[0];
+        if(a) total += oneDay ? (a[dows[0]] > 0 ? 1 : 0) : dows ? dows.reduce((n,d) => n + a[d], 0) : a[0];
         else if(idx.first && APS_BASE_STORES.includes(store)){
           const p = ymToParts(key);
           const start = !p.y ? null : (p.grain === 'month' ? new Date(Date.UTC(p.y, p.m, 0)) : new Date(isoWeekToDateUTC(p.y, p.m).getTime() + 6*86400000));
@@ -7614,6 +7617,16 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
     function apsVal0(value, stores, period, opts){
       const v = apsVal(value, stores, period, opts);
       return Number.isFinite(v) ? v : 0;
+    }
+    /* Factor por fila (1 / días operados) para gráficas que agregan filas de detalle. */
+    function apsRowFactor(stores, tab, ownStore){
+      const memo = new Map();
+      return (row, period) => {
+        if(!apsOn()) return 1;
+        const k = `${ownStore ? row.store : ''}|${period}`;
+        if(!memo.has(k)) memo.set(k, apsVal0(1, ownStore ? [row.store] : stores, period, {tab, ownStore}));
+        return memo.get(k);
+      };
     }
     function apsMean(values){
       const list = apsOn() ? (values || []).filter(v => Number.isFinite(v)) : (values || []);
@@ -8796,7 +8809,8 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
     }
     function chartPeriodIsComplete(scope, periodKey, stores){
       const key = String(periodKey || '').trim();
-      const list = Array.isArray(stores) && stores.length ? stores : chartPeriodStores();
+      /* La cobertura se mide con las tiendas base: A04 no tiene semanas ni meses anteriores a su apertura. */
+      const list = apsPlanStores(Array.isArray(stores) && stores.length ? stores : chartPeriodStores());
       if(!key || !list.length) return true;
       const metric = chartMetricForScope(scope);
       const ranges = state && state.metricDateRanges instanceof Map ? state.metricDateRanges : null;
@@ -13931,7 +13945,7 @@ function getSalesMonthCoverage(store, monthKey){
   return (byStore instanceof Map && byStore.has(mk)) ? byStore.get(mk) : null;
 }
 function aggregateSalesMonthCoverage(stores, monthKey){
-  const list = Array.from(new Set((Array.isArray(stores) ? stores : []).map(s => String(s || '').trim().toUpperCase()).filter(Boolean)));
+  const list = apsPlanStores(Array.from(new Set((Array.isArray(stores) ? stores : []).map(s => String(s || '').trim().toUpperCase()).filter(Boolean))));
   const daysInMonth = daysInMonthKey(monthKey);
   if(!list.length) return {hasData:false, avgCoverage:NaN, minCoverage:NaN, storesWithData:0, storesExpected:0, daysInMonth};
   let sum = 0;
@@ -14011,7 +14025,7 @@ function getLatestMonthlyPeriodKey(){
 function getMetricRangeIntersection(metric, stores){
   try{
     const metricKey = String(metric || '').trim().toUpperCase();
-    const list = Array.from(new Set((Array.isArray(stores) ? stores : []).map(s => String(s || '').trim().toUpperCase()).filter(Boolean)));
+    const list = apsPlanStores(Array.from(new Set((Array.isArray(stores) ? stores : []).map(s => String(s || '').trim().toUpperCase()).filter(Boolean))));
     if(!metricKey || !list.length || !(state.metricDateRanges instanceof Map) || !state.metricDateRanges.size) return null;
     let minDate = null;
     let maxDate = null;
@@ -21501,6 +21515,8 @@ function getSummaryPeriodCoverage(periodKey, storeList, metric){
     dows.forEach(dow => {
       const day = isoWeekKeyDowToDate(week,dow);
       if(!day){ result.unknown++; return; }
+      // Antes de su apertura, una tienda nueva no es un dato faltante.
+      if(day<min && !apsPlanStores(stores).includes(store)) return;
       if(day>=min && day<=max) result.covered++; else result.missing++;
     });
   });
@@ -24808,6 +24824,7 @@ function getMonthlyTotalSeries(storeList){
         groupGetter = (r)=> trim(r.category) || '(Sin dato)';
       }
 
+      const apsK = apsRowFactor(Array.from(storeSet), 'ventas', scope === 'store');
       const agg = new Map();
       filtered.forEach(r => {
         const key = groupGetter(r);
@@ -24815,10 +24832,10 @@ function getMonthlyTotalSeries(storeList){
         if (!agg.has(key)) agg.set(key, { label:key, sales:0, lySales:0, margin:0 });
         const o = agg.get(key);
         if (r.ym === currentYm){
-          o.sales += Number(r.sales || 0);
-          o.margin += Number(r.gross_margin || 0);
+          o.sales += Number(r.sales || 0) * apsK(r, currentYm);
+          o.margin += Number(r.gross_margin || 0) * apsK(r, currentYm);
         }
-        if (r.ym === lyYm){ o.lySales += Number(r.sales || 0); }
+        if (r.ym === lyYm){ o.lySales += Number(r.sales || 0) * apsK(r, lyYm); }
       });
 
       let points = Array.from(agg.values())
@@ -25983,6 +26000,7 @@ function getDeliveryBubbleData(storeList, currentYm){
       } else if (scope === 'category') {
         titleSuffix = 'Top 15 categorías Delivery';
       }
+      const apsK = apsRowFactor(Array.from(storeSet), 'delivery', scope === 'store');
       const agg = new Map();
       const ensure = (label) => {
         const key = String(label || '(Sin dato)').trim() || '(Sin dato)';
@@ -25991,15 +26009,15 @@ function getDeliveryBubbleData(storeList, currentYm){
       };
       currentRows.forEach(r => {
         const o = ensure(groupBy(r));
-        const sales = Number(r.sales || 0);
+        const sales = Number(r.sales || 0) * apsK(r, currentYm);
         o.sales += sales;
-        o.margin += Number(r.gross_margin || 0);
+        o.margin += Number(r.gross_margin || 0) * apsK(r, currentYm);
         if (matchChannel(r.delivery_channel, chPY)) o.py += sales;
         else if (matchChannel(r.delivery_channel, chUE)) o.ue += sales;
       });
       lyRows.forEach(r => {
         const o = ensure(groupBy(r));
-        o.lySales += Number(r.sales || 0);
+        o.lySales += Number(r.sales || 0) * apsK(r, lyYm);
       });
       let arr = Array.from(agg.values()).map(o => ({
         label:o.label,
@@ -28968,6 +28986,7 @@ const options = {
       }
 
       function collect(channelSource){
+        const apsK = apsRowFactor(Array.from(storeSet), 'delivery', false);
         const curMap = new Map();
         const lyMap = new Map();
         const promBucket = new Map();
@@ -28979,11 +28998,12 @@ const options = {
           const rowPeriod = deliveryRowPeriodKey(r);
           if (!rowPeriod) return;
           const cat = cleanPieName(r.category || '(Sin categoría)');
-          if (rowPeriod === currentPeriod) addMap(curMap, cat, r.sales);
-          if (lyPeriod && rowPeriod === lyPeriod) addMap(lyMap, cat, r.sales);
+          const sales = Number(r.sales || 0) * apsK(r, rowPeriod);
+          if (rowPeriod === currentPeriod) addMap(curMap, cat, sales);
+          if (lyPeriod && rowPeriod === lyPeriod) addMap(lyMap, cat, sales);
           if (promSet.has(rowPeriod)){
             if (!promBucket.has(cat)) promBucket.set(cat, new Map());
-            addMap(promBucket.get(cat), rowPeriod, r.sales);
+            addMap(promBucket.get(cat), rowPeriod, sales);
           }
         });
 
