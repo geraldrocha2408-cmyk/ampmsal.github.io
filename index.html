@@ -5409,7 +5409,7 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
 #apsBar .apsBtn.active{background:#0C4D8F;color:#fff;}
 #apsBar .apsBtn:disabled{opacity:.45;cursor:default;}
 #apsBar .apsNote{font-size:12.5px;font-weight:700;color:#365675;}
-</style><select hidden id="apsView"><option value="aps">APS</option><option value="total">Total</option></select><div aria-label="Forma de ver los valores" class="apsSeg" role="group"><button class="apsBtn active" data-aps-view="aps" title="Promedio por tienda por día" type="button">APS por día</button><button class="apsBtn" data-aps-view="total" title="Valores totales del periodo" type="button">Total</button></div><div aria-label="Tiendas" class="apsSeg" role="group"><button class="apsBtn" data-aps-stores="all" title="Todas las tiendas, incluida A04" type="button">Todas</button><button class="apsBtn" data-aps-stores="tb" title="Tiendas base: A01, A02 y A03" type="button">TB (A01–A03)</button></div><span class="apsNote" id="apsNote"></span></div></div><div class="note" id="noteBox"><div class="section" data-tabpage="resumen" id="dashboard"><h2>Dashboard</h2></div><div class="kpiBoard" data-tabpage="resumen" id="kpiBoard">
+</style><select hidden id="apsView"><option value="aps">APS</option><option value="total">Total</option></select><div aria-label="Forma de ver los valores" class="apsSeg" role="group"><button class="apsBtn active" data-aps-view="aps" title="Por tienda: venta real. Generales: venta ÷ tiendas abiertas" type="button">APS</button><button class="apsBtn" data-aps-view="total" title="Valores totales del periodo" type="button">Total</button></div><div aria-label="Tiendas" class="apsSeg" role="group"><button class="apsBtn" data-aps-stores="all" title="Todas las tiendas, incluida A04" type="button">Todas</button><button class="apsBtn" data-aps-stores="tb" title="Tiendas base: A01, A02 y A03" type="button">TB (A01–A03)</button></div><span class="apsNote" id="apsNote"></span></div></div><div class="note" id="noteBox"><div class="section" data-tabpage="resumen" id="dashboard"><h2>Dashboard</h2></div><div class="kpiBoard" data-tabpage="resumen" id="kpiBoard">
 <div class="kpiGrid">
 <div class="kpiCard blue" data-kpi="sales_cur"><div class="kpiTitle">Venta Diario</div><div class="kpiValue" id="kpi_sales_cur">—</div><div class="kpiSubRow"><span class="kpiSub" id="kpi_sales_delta3lm">Delta vs Prom S8: —</span></div></div>
 <div class="kpiCard orange" data-kpi="sales_lm"><div class="kpiTitle">Venta LW</div><div class="kpiValue" id="kpi_sales_lm">—</div><div class="kpiSub" id="kpi_sales_deltalm">Delta vs LW: —</div></div>
@@ -7515,9 +7515,11 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       if (p.grain === 'month') return new Date(Date.UTC(p.y, p.m, 0)).getUTCDate();
       return 7;
     }
-    /* ===== APS: promedio por tienda por día (venta / días-tienda operados) =====
+    /* ===== APS: venta ÷ tiendas abiertas =====
+       Cuadros por tienda: venta real. Cuadros generales: venta ÷ tiendas abiertas del periodo, donde cada
+       tienda cuenta días abiertos ÷ días del periodo (S52: 3 + 0.275/7 = 3.04; 4 tiendas completas = 4).
        Días: hoja Dias_Operados del cubo (se editan en Flujo_MSTR_Cache_20260720/dias_operados_tiendas.csv).
-       Sin esa hoja se usa 1 por día para A01-A03 y la tabla de A04 de abajo. */
+       Sin esa hoja se usa 1 por día y la tabla de A04 de abajo. */
     const APS_BASE_STORES = ['AMPM01','AMPM02','AMPM03'];
     const APS_FALLBACK_NEW = {AMPM04:{'2026-12-24':0.125,'2026-12-26':0.15,'2026-12-28':0.433333,'2026-12-29':0.5,'2026-12-30':0.666667,'2026-12-31':1}};
     const APS_FALLBACK_START = '2025-01-01';
@@ -7563,15 +7565,15 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
           if(mx) for(let t = last + 86400000; t <= Date.UTC(mx.getFullYear(), mx.getMonth(), mx.getDate()); t += 86400000) rows.push({store, dt:new Date(t), days:1});
         });
       }
-      const idx = {map:new Map(), day:new Map(), first:null};
+      const idx = {map:new Map(), cnt:new Map(), day:new Map(), first:null};
       rows.forEach(({store, dt, days}) => {
         if(idx.first === null || dt < idx.first) idx.first = dt;
         const w = dateToIsoWeekUTC(dt), dow = dt.getUTCDay() || 7;
         idx.day.set(`${store}|${dt.toISOString().slice(0,10)}`, days);
         [`${w.y}-W${pad2(w.w)}`, `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth()+1)}`].forEach(p => {
           const k = `${store}|${p}`;
-          if(!idx.map.has(k)) idx.map.set(k, [0,0,0,0,0,0,0,0]);
-          const a = idx.map.get(k); a[dow] += days; a[0] += days;
+          if(!idx.map.has(k)){ idx.map.set(k, [0,0,0,0,0,0,0,0]); idx.cnt.set(k, [0,0,0,0,0,0,0,0]); }
+          const a = idx.map.get(k), c = idx.cnt.get(k); a[dow] += days; a[0] += days; c[dow]++; c[0]++;
         });
       });
       if(rows.length) state._apsIndex = idx;
@@ -7581,31 +7583,40 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       const v = tab && state.xf && state.xf[tab] ? state.xf[tab][key] : null;
       return (Array.isArray(v) ? v : (v == null || String(v).trim() === '' ? [] : [v])).map(x => String(normalizeXfValue(key, x)));
     }
-    /* Días-tienda operados en la semana (2026-W53) o mes (2026-12), respetando los filtros de día. */
+    /* Días de una tienda en la semana (2026-W53) o mes (2026-12); field: 'map' = con fracciones, 'cnt' = días con venta. */
+    function apsStoreDays(idx, store, key, dows, field){
+      const a = idx[field].get(`${store}|${key}`);
+      if(a) return dows ? dows.reduce((n,d) => n + a[d], 0) : a[0];
+      if(!idx.first || !APS_BASE_STORES.includes(store)) return 0;
+      const p = ymToParts(key);
+      const start = !p.y ? null : (p.grain === 'month' ? new Date(Date.UTC(p.y, p.m, 0)) : new Date(isoWeekToDateUTC(p.y, p.m).getTime() + 6*86400000));
+      if(!start || start >= idx.first) return 0;
+      return dows ? (p.grain === 'month' ? dows.length * daysInMonth(key) / 7 : dows.length) : daysInMonth(key);
+    }
+    /* Tiendas abiertas del periodo, respetando los filtros de día. Una sola tienda = 1 (venta real).
+       opts.perDay: divisor en días (promedio por día de semana del mes y Prom x día). */
     function apsDays(stores, period, opts={}){
       const raw = String(period || '').trim();
       const key = isMonthKey(raw) ? raw : (normalizeYm(raw) || raw);
       const idx = apsIndex();
       let list = apsStoreKeys(stores);
-      if(/^\d{4}-\d{2}-\d{2}$/.test(raw)) return list.reduce((n, s) => n + (idx.day.get(`${s}|${raw}`) > 0 ? 1 : 0), 0);
       const xs = opts.ownStore ? [] : apsXf(opts.tab, 'store');
       if(xs.length) list = list.filter(s => xs.includes(s));
+      if(/^\d{4}-\d{2}-\d{2}$/.test(raw)){
+        const day = list.map(s => Number(idx.day.get(`${s}|${raw}`) || 0));
+        return list.length === 1 ? (day[0] > 0 ? 1 : 0) : day.reduce((a,b) => a+b, 0);
+      }
       const sets = [opts.dows ? opts.dows.map(String) : [], parseDowFilterValues(getGlobalDowFilter()).map(String), apsXf(opts.tab, 'dow')].filter(a => a.length);
       const dows = sets.length ? [1,2,3,4,5,6,7].filter(d => sets.every(a => a.includes(String(d)))) : null;
-      /* Un solo día: cada tienda que vendió cuenta 1 (venta real del día). Las fracciones
-         de día (aperturas parciales) solo aplican a semana, mes y acumulados de varios días. */
-      const oneDay = !!dows && dows.length === 1 && !isMonthKey(key);
-      let total = 0;
-      list.forEach(store => {
-        const a = idx.map.get(`${store}|${key}`);
-        if(a) total += oneDay ? (a[dows[0]] > 0 ? 1 : 0) : dows ? dows.reduce((n,d) => n + a[d], 0) : a[0];
-        else if(idx.first && APS_BASE_STORES.includes(store)){
-          const p = ymToParts(key);
-          const start = !p.y ? null : (p.grain === 'month' ? new Date(Date.UTC(p.y, p.m, 0)) : new Date(isoWeekToDateUTC(p.y, p.m).getTime() + 6*86400000));
-          if(start && start < idx.first) total += dows ? (p.grain === 'month' ? dows.length * daysInMonth(key) / 7 : dows.length) : daysInMonth(key);
-        }
-      });
-      return total;
+      if(list.length === 1){
+        const n = apsStoreDays(idx, list[0], key, dows, 'cnt');
+        return opts.perDay ? n : (n > 0 ? 1 : 0);
+      }
+      const own = list.map(s => apsStoreDays(idx, s, key, dows, 'map'));
+      const base = Math.max(0, ...APS_BASE_STORES.map(s => apsStoreDays(idx, s, key, dows, 'map'))) || Math.max(0, ...own);
+      if(!(base > 0)) return 0;
+      const open = own.reduce((n, d) => n + Math.min(1, d / base), 0);
+      return opts.perDay ? open * base : open;
     }
     function apsVal(value, stores, period, opts){
       const v = Number(value || 0);
@@ -7618,7 +7629,7 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       const v = apsVal(value, stores, period, opts);
       return Number.isFinite(v) ? v : 0;
     }
-    /* Factor por fila (1 / días operados) para gráficas que agregan filas de detalle. */
+    /* Factor por fila (1 / tiendas abiertas) para gráficas que agregan filas de detalle. */
     function apsRowFactor(stores, tab, ownStore){
       const memo = new Map();
       return (row, period) => {
@@ -7641,7 +7652,7 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
     function apsNum(v){
       const n = Number(v);
       if(v == null || !Number.isFinite(n)) return '—';
-      const dec = Math.abs(n) < 10 ? 2 : 1;
+      const a = Math.abs(n), dec = Number.isInteger(n) || a >= 1000 ? 0 : (a < 10 ? 2 : 1);
       return n.toLocaleString('en-US', {minimumFractionDigits:dec, maximumFractionDigits:dec});
     }
     function apsInt(v){ return apsOn() ? apsNum(v) : fmtInt(v); }
@@ -7669,19 +7680,23 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
     function apsPlanTag(stores){
       return apsStoreKeys(stores).length > apsPlanStores(stores).length ? ' (TB)' : '';
     }
-    function apsTitle(title){ return apsOn() ? `${title} · APS por día` : title; }
-    /* Divisor de cada cuadro: la tienda de la fila, el día de la fila o todas las tiendas del filtro. */
+    function apsTitle(title){ return apsOn() ? `${title} · APS` : title; }
+    /* Cuadros por tienda: venta real y Total = suma. Generales: venta ÷ tiendas abiertas.
+       Día de semana en mensual: además entre las veces que se trabajó ese día en el mes. */
     function apsTableContext(tbodyId, rowNames, totalRowNames, getValue, totalCalculator){
-      if(!apsOn() || APS_RATIO_TABLES.has(tbodyId)) return null;
+      const pxd = tbodyId === 'tbody_pxd';
+      if(!apsOn() || (APS_RATIO_TABLES.has(tbodyId) && !pxd)) return null;
       const tab = /^tbody_sbf/.test(tbodyId) ? 'sbf' : ((/_del(x|$)/.test(tbodyId)) ? 'delivery' : 'ventas');
       const stores = getSelectedStoresOrAll();
-      const byStore = APS_STORE_TABLES.has(tbodyId), byDow = isDowTableTarget(tbodyId);
+      const byStore = pxd || APS_STORE_TABLES.has(tbodyId), byDow = isDowTableTarget(tbodyId);
       const totalRows = Array.isArray(totalRowNames) ? totalRowNames : rowNames;
       const div = (v, d) => d > 0 ? Number(v || 0) / d : NaN;
+      const storeDiv = (name, ym) => apsDays([name], ym, {tab, ownStore:true, perDay:pxd});
+      const perDay = byDow && isMonthlyReport();
       return {
-        cell:(name, ym) => div(getValue(name, ym), byStore ? apsDays([name], ym, {tab, ownStore:true}) : (byDow ? apsDays(stores, ym, {tab, dows:[name]}) : apsDays(stores, ym, {tab}))),
+        cell:(name, ym) => div(getValue(name, ym), byStore ? storeDiv(name, ym) : apsDays(stores, ym, byDow ? {tab, dows:[name], perDay} : {tab})),
         total:(ym) => div(typeof totalCalculator === 'function' ? totalCalculator(ym) : totalRows.reduce((s,n) => s + Number(getValue(n, ym) ?? 0), 0),
-          byStore ? apsDays(totalRows, ym, {tab}) : (byDow ? apsDays(stores, ym, {tab, dows:totalRows}) : apsDays(stores, ym, {tab})))
+          byStore ? Math.max(0, ...totalRows.map(n => storeDiv(n, ym))) : apsDays(stores, ym, byDow ? {tab, dows:totalRows, perDay} : {tab}))
       };
     }
     function syncApsControls(){
@@ -7695,13 +7710,16 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
         b.classList.toggle('active', tb ? isTb : (isAll && !isTb));
         b.disabled = !APS_BASE_STORES.every(s => all.includes(s));
       });
-      const pxd = document.getElementById('h_pxd'); if(pxd) pxd.textContent = apsOn() ? 'Venta total del periodo' : 'Prom x día';
+      const pxd = document.getElementById('h_pxd'); if(pxd) pxd.textContent = 'Prom x día';
       const note = document.getElementById('apsNote');
       const ym = document.getElementById('currentMonth')?.value;
-      if(note) note.textContent = !ym || !all.length ? '' : (apsOn()
-        ? 'APS = promedio por tienda por día. Días del periodo: ' + picked.map(s => `${s.replace('AMPM0','A0')} ${Number(apsDays([s], ym).toFixed(2))}`).join(' · ')
-        : 'Valores totales del periodo, sin dividir entre días.');
+      const part = v => String(Number(v.toFixed(2)));
+      if(note) note.textContent = !ym || !all.length ? '' : (!apsOn() ? 'Valores totales del periodo, sin dividir entre tiendas.'
+        : picked.length === 1 ? 'Una sola tienda: venta real del periodo.'
+        : `Por tienda: venta real. Cuadros generales: venta ÷ ${part(apsDays(picked, ym))} tiendas abiertas (` + picked.map(s => `${s.replace('AMPM0','A0')} ${part(apsShare(s, ym))}`).join(' · ') + ')');
     }
+    /* Cuánto cuenta una tienda en el periodo: 1 si abrió todos los días completos. */
+    function apsShare(store, ym){ return apsDays([store, '-'], ym); }
     function bindApsControls(){
       const sel = document.getElementById('apsView');
       if(!sel || sel.dataset.bound) return;
@@ -8213,7 +8231,7 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       if(filtersText) lines.push(`Filtros: ${filtersText}`);
       const dayLine = chartTitleDayLine(tab);
       if(dayLine) lines.push(dayLine);
-      if(apsOn() && ['ventas','delivery','sbf'].includes(String(tab || ''))) lines.push('APS: promedio por tienda por día');
+      if(apsOn() && ['ventas','delivery','sbf'].includes(String(tab || ''))) lines.push('APS: promedio por tienda abierta (por tienda, venta real)');
       if(typeof paniniFilterLabel === 'function') lines.push(`Vista: ${paniniFilterLabel()}`);
       return lines;
     }
@@ -23310,7 +23328,7 @@ if(pctVta != null){
     </div>`;
   const totalRow = `
     <div class="autoSummaryItem">
-      <span class="autoSummaryMain"><strong>${apsOn() ? 'APS por día' : 'Total'} ${periodLabel}:</strong> ${apsFmtMoney(totalCur)}</span>
+      <span class="autoSummaryMain"><strong>${apsOn() ? 'APS' : 'Total'} ${periodLabel}:</strong> ${apsFmtMoney(totalCur)}</span>
       ${Number.isFinite(yoyPct) ? _execPill(yoyPct >= 0 ? 'pos' : 'neg', _execFmtSignedPct(yoyPct)) : _execPill('neu', 'Pendiente')}
     </div>`;
   const summaryRows = [
@@ -30284,8 +30302,8 @@ const options = {
         const theme = SBF_PROVIDER_THEME[provider] || { bar:'#11284A', accent:'#11284A' };
         const safeId = provider.replace(/[^A-Za-z0-9_-]+/g, '_');
         const subtitle = isMonthlyReport()
-          ? 'Barras: Tx' + (apsOn() ? ' APS por día' : '') + ' (últimos 15 meses) • Etiquetas: Tx • Línea: Δ vs LY'
-          : 'Barras: Tx' + (apsOn() ? ' APS por día' : '') + ' (últimas 25 semanas) • Etiquetas: Tx • Línea: Δ vs LY';
+          ? 'Barras: Tx' + (apsOn() ? ' APS' : '') + ' (últimos 15 meses) • Etiquetas: Tx • Línea: Δ vs LY'
+          : 'Barras: Tx' + (apsOn() ? ' APS' : '') + ' (últimas 25 semanas) • Etiquetas: Tx • Línea: Δ vs LY';
         const dowVals = parseDowFilterValues(getGlobalDowFilter());
         const providerTitle = (!isMonthlyReport() && dowVals.length)
           ? `${provider} - ${getGlobalDowLabel()} SaS`
@@ -30303,7 +30321,7 @@ const options = {
       const summaryTitle = (!isMonthlyReport() && dowValsSummary.length)
         ? `PuntoXpress consolidado - ${getGlobalDowLabel()} SaS`
         : 'PuntoXpress consolidado';
-      const summarySubtitle = 'Barras: TX consolidadas' + (apsOn() ? ' (APS por día)' : '') + ' = Promerica + N1CO + RapiBac + PuntoXpress + PEYA + Aki Pago • Línea: Δ vs LY. Recargas conserva su gráfico independiente.';
+      const summarySubtitle = 'Barras: TX consolidadas' + (apsOn() ? ' (APS)' : '') + ' = Promerica + N1CO + RapiBac + PuntoXpress + PEYA + Aki Pago • Línea: Δ vs LY. Recargas conserva su gráfico independiente.';
       const summaryCardHtml = hasPuntoXpressSummary ? `
         <div class="chartCard sbf-provider-card sbf-puntoxpress-summary-card" style="background:var(--card); border:1px solid rgba(15,23,42,.10); border-top:4px solid #6D28D9; border-radius:18px; padding:14px; max-width:100%">
           <div style="font-size:19px; font-weight:1000; color:#11284A; margin-bottom:4px; text-align:center">${summaryTitle}</div>
@@ -30708,7 +30726,7 @@ const options = {
         `SBF — TX por Hora: ${currentPeriodLabel} vs ${compareLabel}`,
         __fh ? ('Filtros: ' + __fh) : 'Filtros: Tienda=ALL',
         chartTitleDayLine('sbf'),
-        apsOn() ? 'APS: promedio por tienda por día' : ''
+        apsOn() ? 'APS: promedio por tienda abierta (por tienda, venta real)' : ''
       ].filter(Boolean);
       const noteEl = document.getElementById('sbfHourCompareNote');
       if (noteEl){
@@ -41489,10 +41507,10 @@ function innovationFsExecBuildModel(storeList){
     const dow = String(r?.dow || '').trim();
     if(trendIndex.has(wk)){
       if(!historyByStore.has(store)) historyByStore.set(store, trendWeeks.map(() => 0));
-      historyByStore.get(store)[trendIndex.get(wk)] += sales;
+      historyByStore.get(store)[trendIndex.get(wk)] += sales * (fs || 1);
     }
     if(isLy){
-      lyByStore.set(store, Number(lyByStore.get(store) || 0) + sales);
+      lyByStore.set(store, Number(lyByStore.get(store) || 0) + sales * (fs || 1));
     }
     const catRow = ensure(catMap, cat, { label:cat });
     const catDescKey = `${cat}|||${desc || '(Sin detalle)'}`;
@@ -42091,7 +42109,7 @@ function renderInnovationFoodServiceExecutive(storeList){
   if(title) title.textContent = `Innovation AMPM ESA | ${innovationFsExecShortWeek(model.scenario.currentWeek)}`;
   if(sub){
     const storesLabel = (model.scenario.stores || []).length === 1 ? innovationFsExecStoreMeta(model.scenario.stores[0]).full : `${(model.scenario.stores || []).length} tiendas`;
-    sub.textContent = `${apsOn() ? 'APS por día · ' : ''}Food Service vs ${innovationFsExecPromLabel(model.scenario.promCount)} · ${storesLabel} · Día: ${typeof getGlobalDowLabel === 'function' ? getGlobalDowLabel() : 'Todos'}`;
+    sub.textContent = `${apsOn() ? 'APS · ' : ''}Food Service vs ${innovationFsExecPromLabel(model.scenario.promCount)} · ${storesLabel} · Día: ${typeof getGlobalDowLabel === 'function' ? getGlobalDowLabel() : 'Todos'}`;
   }
   innovationFsExecRenderKpis(model);
   innovationFsExecRenderInsights(model);
@@ -42232,9 +42250,9 @@ function innovationFsDelExecBuildModel(storeList){
     if(isPrev){ totals.salesPrev += r.sales; totals.marginPrev += r.margin; totals.qtyPrev += r.qty; totals.linesPrev += r.lines; }
     const hist = historyByStore.get(r.store);
     const idx = trendWeeks.indexOf(r.periodKey);
-    if(hist && idx >= 0) hist[idx] += r.sales;
+    if(hist && idx >= 0) hist[idx] += r.sales * (r.apsStore || 1);
     if(isLy){
-      lyByStore.set(r.store, Number(lyByStore.get(r.store) || 0) + r.sales);
+      lyByStore.set(r.store, Number(lyByStore.get(r.store) || 0) + r.sales * (r.apsStore || 1));
     }
   });
   const finalize = (row) => {
@@ -42447,7 +42465,7 @@ function renderInnovationFoodServiceDeliveryExecutive(storeList){
   if(title) title.textContent = `Innovation AMPM Delivery ESA | ${innovationFsExecShortWeek(model.scenario.currentWeek)}`;
   if(sub){
     const storesLabel = (model.scenario.stores || []).length === 1 ? innovationFsExecStoreMeta(model.scenario.stores[0]).full : `${(model.scenario.stores || []).length} tiendas`;
-    sub.textContent = `${apsOn() ? 'APS por día · ' : ''}Food Service Delivery vs ${innovationFsExecPromLabel(model.scenario.promCount)} · ${storesLabel} · Día: ${typeof getGlobalDowLabel === 'function' ? getGlobalDowLabel() : 'Todos'}`;
+    sub.textContent = `${apsOn() ? 'APS · ' : ''}Food Service Delivery vs ${innovationFsExecPromLabel(model.scenario.promCount)} · ${storesLabel} · Día: ${typeof getGlobalDowLabel === 'function' ? getGlobalDowLabel() : 'Todos'}`;
   }
   innovationFsDelExecRenderKpis(model);
   innovationFsDelExecRenderInsights(model);
@@ -45324,7 +45342,7 @@ function renderOnePager(storeList, currentYm, prevYms){
   opSetText('opBandDeltaMeta', Number.isFinite(Number(deltaMetaMonth)) ? Number(deltaMetaMonth).toFixed(2) : '—');
   opSetText('opBandMetaMtd', Number.isFinite(Number(metaMensual)) ? money(metaMensual) : '—');
 
-  opSetText('opCardSalesTitle', `${apsOn() ? 'Venta APS por día' : (monthly ? 'Venta mes' : 'Venta total')} · ${scopeLabel}`);
+  opSetText('opCardSalesTitle', `${apsOn() ? 'Venta APS' : (monthly ? 'Venta mes' : 'Venta total')} · ${scopeLabel}`);
   opSetText('opCardSalesMeta', `Actual ${money(salesCur)} · LY ${money(salesLy)} · Delta ${Number.isFinite(salesDelta) ? salesDelta.toFixed(2) : '—'}`);
   opMiniCompareChart('chartOpSalesTotal', 'chart_op_sales_total', ['Total general'], salesLy, salesCur, salesDelta, 'money', {compareLabel:'LY', lineLabel:'Delta vs LY'});
 
@@ -45419,7 +45437,7 @@ function renderOnePager(storeList, currentYm, prevYms){
     ? opAggregateBy(salesRows, stores, periodYm, lyYm, 'sales', deptDimResolver)
     : opAggregateByCompare(salesRows, stores, periodYm, compareYms, 'sales', deptDimResolver);
   const deptLabels = opSortedLabels(deptMap).filter(k => (compareMode === 'ly') ? (deptMap[k]?.cur || deptMap[k]?.ly) : (deptMap[k]?.cur || deptMap[k]?.prev));
-  opSetText('opDeptMeta', `${apsOn() ? 'APS por día · ' : ''}${scopeLabel} · ${monthly ? monthDisplay(periodYm) : dowLabelTxt} · vs ${compareMetaDetail}`);
+  opSetText('opDeptMeta', `${apsOn() ? 'APS · ' : ''}${scopeLabel} · ${monthly ? monthDisplay(periodYm) : dowLabelTxt} · vs ${compareMetaDetail}`);
   opMixedChart(
     'chartOpDept',
     'chart_op_dept',
@@ -45444,8 +45462,8 @@ function renderOnePager(storeList, currentYm, prevYms){
     : opAggregateByCompare(txRows, stores, periodYm, compareYms, 'transactions', dayResolver);
   const salesDayLabels = opSortedLabels(salesDayMap, dayOrder).filter(k => (compareMode === 'ly') ? (salesDayMap[k]?.cur || salesDayMap[k]?.ly) : (salesDayMap[k]?.cur || salesDayMap[k]?.prev));
   const txDayLabels = opSortedLabels(txDayMap, dayOrder).filter(k => (compareMode === 'ly') ? (txDayMap[k]?.cur || txDayMap[k]?.ly) : (txDayMap[k]?.cur || txDayMap[k]?.prev));
-  opSetText('opDaySalesMeta', (apsOn() ? 'APS por día · ' : '') + (monthly ? `${scopeLabel} · ${monthDisplay(periodYm)} vs ${compareMetaDetail}` : `${scopeLabel} · ${dowLabelTxt} · vs ${compareMetaDetail}`));
-  opSetText('opDayTxMeta', (apsOn() ? 'APS por día · ' : '') + (monthly ? `${scopeLabel} · ${monthDisplay(periodYm)} vs ${compareMetaDetail}` : `${scopeLabel} · ${dowLabelTxt} · vs ${compareMetaDetail}`));
+  opSetText('opDaySalesMeta', (apsOn() ? 'APS · ' : '') + (monthly ? `${scopeLabel} · ${monthDisplay(periodYm)} vs ${compareMetaDetail}` : `${scopeLabel} · ${dowLabelTxt} · vs ${compareMetaDetail}`));
+  opSetText('opDayTxMeta', (apsOn() ? 'APS · ' : '') + (monthly ? `${scopeLabel} · ${monthDisplay(periodYm)} vs ${compareMetaDetail}` : `${scopeLabel} · ${dowLabelTxt} · vs ${compareMetaDetail}`));
   opMixedChart('chartOpDaySales', 'chart_op_day_sales', salesDayLabels, salesDayLabels.map(k=>Number(salesDayMap[k].cur || 0)), salesDayLabels.map(k=>Number((compareMode === 'ly') ? salesDayMap[k].ly : salesDayMap[k].prev) || 0), salesDayLabels.map(k=>safeDiv(Number(salesDayMap[k].cur || 0), Number((compareMode === 'ly') ? salesDayMap[k].ly : salesDayMap[k].prev) || 0)), 'money', { compareLabel, deltaLabel: `Delta vs ${compareLabel}` });
   opMixedChart('chartOpDayTx', 'chart_op_day_tx', txDayLabels, txDayLabels.map(k=>Number(txDayMap[k].cur || 0)), txDayLabels.map(k=>Number((compareMode === 'ly') ? txDayMap[k].ly : txDayMap[k].prev) || 0), txDayLabels.map(k=>safeDiv(Number(txDayMap[k].cur || 0), Number((compareMode === 'ly') ? txDayMap[k].ly : txDayMap[k].prev) || 0)), apsOn() ? 'aps' : 'int', { compareLabel, deltaLabel: `Delta vs ${compareLabel}` });
 
@@ -45453,7 +45471,7 @@ function renderOnePager(storeList, currentYm, prevYms){
     ? opAggregateBy(salesRows, stores, periodYm, lyYm, 'sales', r=>String(r.category || '').trim())
     : opAggregateByCompare(salesRows, stores, periodYm, compareYms, 'sales', r=>String(r.category || '').trim());
   const catLabels = opSortedLabels(catMap).filter(k => (compareMode === 'ly') ? (catMap[k]?.cur || catMap[k]?.ly) : (catMap[k]?.cur || catMap[k]?.prev)).slice(0, 10);
-  opSetText('opCatMeta', `${apsOn() ? 'APS por día · ' : ''}${scopeLabel} · Top 10 por venta actual vs ${compareLabel}`);
+  opSetText('opCatMeta', `${apsOn() ? 'APS · ' : ''}${scopeLabel} · Top 10 por venta actual vs ${compareLabel}`);
   opMixedChart('chartOpCat', 'chart_op_cat', catLabels, catLabels.map(k=>Number(catMap[k].cur || 0)), catLabels.map(k=>Number((compareMode === 'ly') ? catMap[k].ly : catMap[k].prev) || 0), catLabels.map(k=>safeDiv(Number(catMap[k].cur || 0), Number((compareMode === 'ly') ? catMap[k].ly : catMap[k].prev) || 0)), 'money', { compareLabel, deltaLabel: `Delta vs ${compareLabel}` });
 
   const sbfWeeklyRows = ((typeof getGlobalDowFilter === 'function') && getGlobalDowFilter() !== '__ALL__' && !monthly)
@@ -45479,7 +45497,7 @@ function renderOnePager(storeList, currentYm, prevYms){
   const sbfTopLabels = opSortedLabels(sbfTopMap)
     .filter(k => (compareMode === 'ly') ? (sbfTopMap[k]?.cur || sbfTopMap[k]?.ly) : (sbfTopMap[k]?.cur || sbfTopMap[k]?.prev))
     .slice(0, 8);
-  opSetText('opSbfTopMeta', `${apsOn() ? 'APS por día · ' : ''}${scopeLabel} · Top 8 SBF por TX actual vs ${compareLabel}`);
+  opSetText('opSbfTopMeta', `${apsOn() ? 'APS · ' : ''}${scopeLabel} · Top 8 SBF por TX actual vs ${compareLabel}`);
   opMixedChart(
     'chartOpSbfTop',
     'chart_op_sbf_top',
@@ -49958,9 +49976,9 @@ function initHallazgosUI(){
     if(Number.isFinite(salesCur) && Number.isFinite(salesLy) && salesLy){
       const delta = salesCur - salesLy;
       const pct = (salesCur / salesLy) - 1;
-      lyBullets.push(`Ventas${apsOn() ? ' APS por día' : ''}: ${__kfPeriodLabel(currentPk)} ${__kfMoney(salesCur)} vs LY ${__kfMoney(salesLy)} => Δ ${__kfDeltaMoney(delta)} (${__kfSignedPct(pct)}).`);
+      lyBullets.push(`Ventas${apsOn() ? ' APS' : ''}: ${__kfPeriodLabel(currentPk)} ${__kfMoney(salesCur)} vs LY ${__kfMoney(salesLy)} => Δ ${__kfDeltaMoney(delta)} (${__kfSignedPct(pct)}).`);
     } else if(Number.isFinite(salesCur) && salesCur){
-      lyBullets.push(`Ventas${apsOn() ? ' APS por día' : ''}: ${__kfPeriodLabel(currentPk)} ${__kfMoney(salesCur)}. Falta base LY comparable.`);
+      lyBullets.push(`Ventas${apsOn() ? ' APS' : ''}: ${__kfPeriodLabel(currentPk)} ${__kfMoney(salesCur)}. Falta base LY comparable.`);
     }
     if(Number.isFinite(txCur) && Number.isFinite(txLy) && txLy){
       const txPct = (txCur / txLy) - 1;
@@ -49985,7 +50003,7 @@ function initHallazgosUI(){
     if(Number.isFinite(salesCur) && Number.isFinite(salesAvg) && salesAvg){
       const delta = salesCur - salesAvg;
       const pct = (salesCur / salesAvg) - 1;
-      avgBullets.push(`Ventas${apsOn() ? ' APS por día' : ''}: ${__kfPeriodLabel(currentPk)} ${__kfMoney(salesCur)} vs ${avgLabel} ${__kfMoney(salesAvg)} => Δ ${__kfDeltaMoney(delta)} (${__kfSignedPct(pct)}).`);
+      avgBullets.push(`Ventas${apsOn() ? ' APS' : ''}: ${__kfPeriodLabel(currentPk)} ${__kfMoney(salesCur)} vs ${avgLabel} ${__kfMoney(salesAvg)} => Δ ${__kfDeltaMoney(delta)} (${__kfSignedPct(pct)}).`);
     }
     if(Number.isFinite(txCur) && Number.isFinite(txAvg) && txAvg){
       const txPct = (txCur / txAvg) - 1;
@@ -50534,7 +50552,7 @@ function initHallazgosUI(){
     if(title) title.textContent = `Innovation AMPM DELIVERY ESA | ${innovationFsExecShortWeek(model.scenario.currentWeek)}`;
     if(sub){
       const storesLabel = (model.scenario.stores || []).length === 1 ? innovationFsExecStoreMeta(model.scenario.stores[0]).full : `${(model.scenario.stores || []).length} tiendas`;
-      sub.textContent = `${apsOn() ? 'APS por día · ' : ''}Food Service Delivery vs ${innovationFsExecPromLabel(model.scenario.promCount)} · ${storesLabel} · Día: ${typeof getGlobalDowLabel === 'function' ? getGlobalDowLabel() : 'Todos'}`;
+      sub.textContent = `${apsOn() ? 'APS · ' : ''}Food Service Delivery vs ${innovationFsExecPromLabel(model.scenario.promCount)} · ${storesLabel} · Día: ${typeof getGlobalDowLabel === 'function' ? getGlobalDowLabel() : 'Todos'}`;
     }
     innovationFsDelExecRenderKpis(model);
     innovationFsDelExecRenderInsights(model);
@@ -51629,8 +51647,8 @@ function initHallazgosUI(){
 
       const hist = historyByStore.get(r.store);
       const idx = trendWeeks.indexOf(r.periodKey);
-      if(hist && idx >= 0) hist[idx] += r.sales;
-      if(isLy) lyByStore.set(r.store, _num(lyByStore.get(r.store)) + r.sales);
+      if(hist && idx >= 0) hist[idx] += r.sales * (r.apsStore || 1);
+      if(isLy) lyByStore.set(r.store, _num(lyByStore.get(r.store)) + r.sales * (r.apsStore || 1));
     });
 
     const categories = Array.from(catMap.values()).map(r => _finalize(r, prevCount)).filter(r => r.salesCur > 0 || r.salesProm > 0).sort((a,b) => _num(b.salesCur) - _num(a.salesCur));
@@ -53181,7 +53199,7 @@ function initHallazgosUI(){
               </div>
             </div>
             <div class="innovationCatPagerHeaderCategory">${model.category}</div>
-            <div class="innovationCatPagerHeaderSub">${apsOn() ? 'APS por día · ' : ''}Food Service · ${storesLabel} · Día: ${dowLabelText}${lyLabel ? ' · LY: ' + lyLabel : ''} · Análisis: ${compareDetail}</div>
+            <div class="innovationCatPagerHeaderSub">${apsOn() ? 'APS · ' : ''}Food Service · ${storesLabel} · Día: ${dowLabelText}${lyLabel ? ' · LY: ' + lyLabel : ''} · Análisis: ${compareDetail}</div>
           </div>
         </div>
         <div class="innovationCatPagerSummaryRow">
@@ -54225,7 +54243,7 @@ function initHallazgosUI(){
     if(title) title.textContent = `Innovation AMPM ESA | ${innovationFsExecShortWeek(model.scenario.currentWeek)}`;
     if(sub){
       const storesLabel = (model.scenario.stores || []).length === 1 ? innovationFsExecStoreMeta(model.scenario.stores[0]).full : `${(model.scenario.stores || []).length} tiendas`;
-      sub.textContent = `${apsOn() ? 'APS por día · ' : ''}Food Service vs ${meta.label}${meta.mode === 'ly' ? ` · Base ${meta.detail}` : ''} · ${storesLabel} · Día: ${typeof getGlobalDowLabel === 'function' ? getGlobalDowLabel() : 'Todos'}`;
+      sub.textContent = `${apsOn() ? 'APS · ' : ''}Food Service vs ${meta.label}${meta.mode === 'ly' ? ` · Base ${meta.detail}` : ''} · ${storesLabel} · Día: ${typeof getGlobalDowLabel === 'function' ? getGlobalDowLabel() : 'Todos'}`;
     }
     _renderKpis('innovation_fs_exec_kpis', model.totalRow, sectionKey, model.scenario);
     _renderInsights('innovation_fs_exec_insights', _buildGeneralInsights(model, sectionKey));
@@ -54316,7 +54334,7 @@ function initHallazgosUI(){
     if(title) title.textContent = `Innovation AMPM DELIVERY ESA | ${innovationFsExecShortWeek(model.scenario.currentWeek)}`;
     if(sub){
       const storesLabel = (model.scenario.stores || []).length === 1 ? innovationFsExecStoreMeta(model.scenario.stores[0]).full : `${(model.scenario.stores || []).length} tiendas`;
-      sub.textContent = `${apsOn() ? 'APS por día · ' : ''}Food Service Delivery vs ${meta.label}${meta.mode === 'ly' ? ` · Base ${meta.detail}` : ''} · ${storesLabel} · Día: ${typeof getGlobalDowLabel === 'function' ? getGlobalDowLabel() : 'Todos'}`;
+      sub.textContent = `${apsOn() ? 'APS · ' : ''}Food Service Delivery vs ${meta.label}${meta.mode === 'ly' ? ` · Base ${meta.detail}` : ''} · ${storesLabel} · Día: ${typeof getGlobalDowLabel === 'function' ? getGlobalDowLabel() : 'Todos'}`;
     }
     _renderKpis('innovation_fs_del_exec_kpis', model.totalRow, sectionKey, model.scenario);
     _renderInsights('innovation_fs_del_exec_insights', _buildDeliveryInsights(model, sectionKey));
@@ -63198,7 +63216,7 @@ function innovationOnePagerCreateBrandedShell(){
         model.scenario = Object.assign({}, model.scenario || {}, { trendWeeks:(periods || []).slice(), lyPeriod:'' });
         model.historyStores = stores.map(st => {
           const meta = (typeof innovationFsExecStoreMeta === 'function') ? innovationFsExecStoreMeta(st) : { short:st, name:st, full:st };
-          return { store:st, label:meta.short || st, name:meta.name || st, full:meta.full || st, values: (historyByStore.get(st) || (periods || []).map(() => 0)).map((v, i) => apsVal0(v, stores, periods[i])) };
+          return { store:st, label:meta.short || st, name:meta.name || st, full:meta.full || st, values: (historyByStore.get(st) || (periods || []).map(() => 0)) };
         });
         model.shareInFsTrend = (periods || []).map((pk, i) => ({ periodKey:pk, value: fsTotals[i] > 0 ? (fsDeliveryTotals[i] / fsTotals[i]) * 100 : 0 }));
         model.shareInDeliveryTrend = (periods || []).map((pk, i) => ({ periodKey:pk, value: deliveryTotals[i] > 0 ? (fsDeliveryTotals[i] / deliveryTotals[i]) * 100 : 0 }));
@@ -64925,10 +64943,8 @@ body:not(.auth-ok) #ampmStoreFloat{display:none!important}
     var labels = periods.map(labelOf);
     var series = stores.map(function(store){ return {store:store, values:periods.map(function(ym){return getV(store, ym);}), deltas:[]}; });
     var totals = periods.map(function(_,i){ return series.reduce(function(a,s){ return a + num(s.values[i]); }, 0); });
-    var deltas = periods.map(function(ym,i){try{ if(isWeek01(ym, labels[i], monthly)) return null; var ly = typeof lyIsoWeekKey === 'function' ? lyIsoWeekKey(ym) : ''; var lyVal = stores.reduce(function(a,st){ return a + getV(st, ly); }, 0); if(!(lyVal > 0)) return null; if(typeof resolveMonthlyDeltaGuard === 'function'){var guard = resolveMonthlyDeltaGuard({stores:stores, monthKey:ym, lyKey:ly, lyVal:lyVal, getter:getV, metric:'sales'}); if(!guard || !guard.valid) return null;} return (typeof apsOn === 'function' && apsOn()) ? safeDiv(apsVal(totals[i],stores,ym,{tab:'ventas'}), apsVal(lyVal,stores,ly,{tab:'ventas'})) : totals[i] / lyVal;}catch(_e){ return null; }});
+    var deltas = periods.map(function(ym,i){try{ if(isWeek01(ym, labels[i], monthly)) return null; var ly = typeof lyIsoWeekKey === 'function' ? lyIsoWeekKey(ym) : ''; var lyVal = stores.reduce(function(a,st){ return a + getV(st, ly); }, 0); if(!(lyVal > 0)) return null; if(typeof resolveMonthlyDeltaGuard === 'function'){var guard = resolveMonthlyDeltaGuard({stores:stores, monthKey:ym, lyKey:ly, lyVal:lyVal, getter:getV, metric:'sales'}); if(!guard || !guard.valid) return null;} return totals[i] / lyVal;}catch(_e){ return null; }});
     var perDay = typeof apsOn === 'function' && apsOn(); series.forEach(function(s){s.deltas = periods.map(function(ym,i){try{ if(isWeek01(ym, labels[i], monthly)) return null; var ly = typeof lyIsoWeekKey === 'function' ? lyIsoWeekKey(ym) : ''; var lyVal = getV(s.store, ly); if(!(lyVal > 0)) return null; if(typeof resolveMonthlyDeltaGuard === 'function'){var guard = resolveMonthlyDeltaGuard({stores:[s.store], monthKey:ym, lyKey:ly, lyVal:lyVal, getter:getV, metric:'sales'}); if(!guard || !guard.valid) return null;} if(perDay){ var own = apsVal(s.values[i],[s.store],ym,{tab:'ventas',ownStore:true}) / apsVal(lyVal,[s.store],ly,{tab:'ventas',ownStore:true}); return Number.isFinite(own) ? own : null; } return num(s.values[i]) / lyVal;}catch(_e){ return null; }});});
-    /* APS: la altura de cada color es el aporte de la tienda al APS total; el detalle muestra el APS propio. */
-    if(perDay){ series.forEach(function(s){ s.own = s.values.map(function(v,i){ return apsVal(v,[s.store],periods[i],{tab:'ventas',ownStore:true}); }); s.values = s.values.map(function(v,i){ return apsVal0(v,stores,periods[i],{tab:'ventas'}); }); }); totals = totals.map(function(v,i){ return apsVal0(v,stores,periods[i],{tab:'ventas'}); }); }
     return {periods:periods, labels:labels, stores:stores, series:series, totals:totals, deltas:deltas, monthly:monthly};
   }
   function destroyChartInstance(canvas){try{ if(window.Chart && typeof Chart.getChart === 'function'){ var ch = Chart.getChart(canvas) || Chart.getChart('chart_mam'); if(ch && ch.destroy) ch.destroy(); } }catch(_e){} try{ if(window.state && state.chartMam && state.chartMam.destroy) state.chartMam.destroy(); }catch(_e){} try{ if(window.state) state.chartMam = null; }catch(_e){} try{ if(window.AMPM_CHARTS) window.AMPM_CHARTS.chart_mam = null; }catch(_e){}}
@@ -64938,7 +64954,7 @@ body:not(.auth-ok) #ampmStoreFloat{display:none!important}
     var vp = canvas.closest('.monthly-chart-viewport') || canvas.parentElement; var cssW = Math.max(360, Math.floor((vp && vp.getBoundingClientRect().width) || canvas.getBoundingClientRect().width || 0)); var cssH = 420; var dpr = Math.max(1, Math.min(2, Number(window.devicePixelRatio || 1)));
     canvas.width = Math.floor(cssW * dpr); canvas.height = Math.floor(cssH * dpr); canvas.style.width='100%'; canvas.style.height=cssH+'px';
     var ctx = canvas.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,cssW,cssH); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cssW,cssH);
-    var title = 'Sales ' + (payload.monthly ? 'MaM' : 'SaS') + ' AMPM ESA' + (payload.series[0] && payload.series[0].own ? ' · APS por tienda por día' : ''); var left=58, right=54, top=54, bottom=96; var w=cssW-left-right, h=cssH-top-bottom; var n=payload.labels.length;
+    var title = 'Sales ' + (payload.monthly ? 'MaM' : 'SaS') + ' AMPM ESA' ; var left=58, right=54, top=54, bottom=96; var w=cssW-left-right, h=cssH-top-bottom; var n=payload.labels.length;
     var maxTotal = niceMax(Math.max.apply(null, payload.totals.concat([1])) * 1.10); var validD = payload.deltas.filter(function(v){return v != null && Number.isFinite(Number(v));}).map(Number); var dMin = validD.length ? Math.min.apply(null, validD) : 0.8; var dMax = validD.length ? Math.max.apply(null, validD) : 1.2; var y1Min = Math.max(0.6, Math.floor((dMin - .15) * 10) / 10); var y1Max = Math.max(1.2, Math.ceil((dMax + .15) * 10) / 10); if(y1Max <= y1Min) y1Max = y1Min + .4;
     var stepX = n > 1 ? w / n : w; var barW = Math.max(11, Math.min(36, stepX * .52)); var xFor = function(i){ return left + stepX * i + stepX/2; }; var yFor = function(v){ return top + h - (num(v) / maxTotal) * h; }; var y1For = function(v){ return top + h - ((Number(v) - y1Min) / (y1Max - y1Min)) * h; };
     ctx.save(); ctx.fillStyle=COLORS.ink; ctx.textAlign='center'; ctx.textBaseline='top'; ctx.font='900 16px ui-sans-serif, system-ui, Segoe UI, Arial'; ctx.fillText(title, cssW/2, 10); ctx.font='800 11px ui-sans-serif, system-ui, Segoe UI, Arial'; ctx.fillStyle='#64748B'; try{ if(typeof chartTitleDayLine === 'function'){ var dayLine = chartTitleDayLine('ventas'); if(dayLine) ctx.fillText(dayLine, cssW/2, 30); } }catch(_e){} ctx.restore();
@@ -69791,7 +69807,7 @@ body.report-mode-mensual #delivery_share_store_cards > .chartCard canvas{
   function aggregateVapesDelivery(periods,a){var t=ptype(),pset=new Set(periods||[]),stores=selectedStores(),sf=selectedSuppliers(),rows=wbRows('Cubo_Sales_DetailHallazgos')||[],dmode=selectedDeliveryMode(),out={uber:{},pya:{},other:{},total:{},share:{},qtyUber:{},qtyPya:{},qtyOther:{}};(periods||[]).forEach(function(p){out.uber[p]=0;out.pya[p]=0;out.other[p]=0;out.total[p]=0;out.share[p]=0;out.qtyUber[p]=0;out.qtyPya[p]=0;out.qtyOther[p]=0;});rows.forEach(function(r){if(!isVape(r)||!rowIsDelivery(r)||!vapesDeliveryPass(r,dmode))return;var pk=rowPeriodByType(r,t);if(!pset.has(pk))return;var st=rowStore(r);if(stores.length&&stores.indexOf(st)<0)return;if(sf.size&&!sf.has(supKey(r)))return;var sale=rowSales(r),qty=rowQty(r),ch=rowDeliveryChannel(r);if(ch==='Uber Eats'){out.uber[pk]+=sale;out.qtyUber[pk]+=qty;}else if(ch==='Pedidos Ya'){out.pya[pk]+=sale;out.qtyPya[pk]+=qty;}else{out.other[pk]+=sale;out.qtyOther[pk]+=qty;}out.total[pk]+=sale;});(periods||[]).forEach(function(p){var base=num(a&&a.vape&&a.vape.sales&&a.vape.sales[p]);out.share[p]=base?out.total[p]/base*100:0;});return out;}
   function aggregateVapesChannelImpact(periods){var t=ptype(),pset=new Set(periods||[]),stores=selectedStores(),sf=selectedSuppliers(),rows=wbRows('Cubo_Sales_DetailHallazgos')||[],dmode=selectedDeliveryMode(),out={store:{},pya:{},uber:{},other:{},total:{},delShare:{}};(periods||[]).forEach(function(p){out.store[p]=0;out.pya[p]=0;out.uber[p]=0;out.other[p]=0;out.total[p]=0;out.delShare[p]=0;});rows.forEach(function(r){if(!isVape(r)||!vapesDeliveryPass(r,dmode))return;var pk=rowPeriodByType(r,t);if(!pset.has(pk))return;var st=rowStore(r);if(stores.length&&stores.indexOf(st)<0)return;if(sf.size&&!sf.has(supKey(r)))return;var sale=rowSales(r),ch=rowDeliveryChannel(r),isDel=rowIsDelivery(r);if(!isDel)out.store[pk]+=sale;else if(ch==='Uber Eats')out.uber[pk]+=sale;else if(ch==='Pedidos Ya')out.pya[pk]+=sale;else out.other[pk]+=sale;out.total[pk]+=sale;});(periods||[]).forEach(function(p){var del=num(out.pya[p])+num(out.uber[p])+num(out.other[p]);out.delShare[p]=out.total[p]?del/out.total[p]*100:0;});return out;}
 
-  /* APS: venta, margen y unidades entre los días-tienda operados de cada periodo. */
+  /* APS: venta, margen y unidades entre las tiendas abiertas de cada periodo. */
   function vapesAps(){return typeof apsOn==='function'&&apsOn();}
   function apsV(v,p){if(!vapesAps())return num(v);var d=apsDays(selectedStores().length?selectedStores():(appState().stores||[]),p);return d>0?num(v)/d:0;}
   function apsObj(o){var out={};Object.keys(o||{}).forEach(function(p){out[p]=apsV(o[p],p);});return out;}
@@ -70100,7 +70116,7 @@ body.report-mode-mensual #delivery_share_store_cards > .chartCard canvas{
     var invQty=invRows.reduce(function(s,r){return s+num(val(r,['Quantity']));},0);
     var invAmt=invRows.reduce(function(s,r){return s+num(val(r,['Amount']));},0);
     var k=byId('vapesKpis');
-    if(k)k.innerHTML='<div class="vapesKpi orange"><div class="t">'+(vapesAps()?'Venta Vapes APS por día':'Venta Vapes')+'</div><div class="v">'+money(vs)+'</div><div class="s">Período actual seleccionado</div></div><div class="vapesKpi"><div class="t">Mix vs Cigarros</div><div class="v">'+pct(cs?vs/cs*100:null)+'</div><div class="s">Participación comercial</div></div><div class="vapesKpi green"><div class="t">% Margen Vapes</div><div class="v">'+pct(vs?vg/vs*100:null)+'</div><div class="s">GM / Venta</div></div><div class="vapesKpi gray"><div class="t">Inventario Vapes</div><div class="v">'+fint(invQty)+' uds</div><div class="s">Valor: '+money(invAmt)+'</div></div><div class="vapesKpi red"><div class="t">Sugerencias ROP</div><div class="v">'+fint(al.rop.length)+'</div><div class="s">SKU tienda a revisar</div></div><div class="vapesKpi gray"><div class="t">Traslados</div><div class="v">'+fint(al.trans.length)+'</div><div class="s">Movimientos sugeridos</div></div>';
+    if(k)k.innerHTML='<div class="vapesKpi orange"><div class="t">'+(vapesAps()?'Venta Vapes APS':'Venta Vapes')+'</div><div class="v">'+money(vs)+'</div><div class="s">Período actual seleccionado</div></div><div class="vapesKpi"><div class="t">Mix vs Cigarros</div><div class="v">'+pct(cs?vs/cs*100:null)+'</div><div class="s">Participación comercial</div></div><div class="vapesKpi green"><div class="t">% Margen Vapes</div><div class="v">'+pct(vs?vg/vs*100:null)+'</div><div class="s">GM / Venta</div></div><div class="vapesKpi gray"><div class="t">Inventario Vapes</div><div class="v">'+fint(invQty)+' uds</div><div class="s">Valor: '+money(invAmt)+'</div></div><div class="vapesKpi red"><div class="t">Sugerencias ROP</div><div class="v">'+fint(al.rop.length)+'</div><div class="s">SKU tienda a revisar</div></div><div class="vapesKpi gray"><div class="t">Traslados</div><div class="v">'+fint(al.trans.length)+'</div><div class="s">Movimientos sugeridos</div></div>';
     var ab=byId('vapesAlerts');if(ab){ab.innerHTML='';ab.style.display='none';}
     function cover(r){var d=num(val(r,['Coverage Days','CoverageDays']));return Number.isFinite(d)&&d>0?d.toFixed(1)+' días':'sin cobertura';}
     function ropActual(r){return num(val(r,['ROP','Rop','ROP actual']));}
@@ -70200,11 +70216,11 @@ body.report-mode-mensual #delivery_share_store_cards > .chartCard canvas{
   function renderVapesHistory(sheets){
     var root=document.querySelector('.vapesRoot');if(!root)return;
     var section=byId('vapesHistorySection');if(!section){section=document.createElement('section');section.id='vapesHistorySection';section.innerHTML='<div class="vapesCardHead"><h3>Histórico Vapes por proveedor y tienda</h3><button type="button" class="btn" style="width:auto;flex:0 0 auto" id="vapesHistoryWord">Descargar Word</button></div><p id="vapesHistoryScope"></p>'+['sales','gm','qty','stores'].map(function(k){return '<div style="background:#fff;border-radius:14px;padding:14px;margin:14px 0"><div style="height:430px;position:relative"><canvas id="vapesHistory_'+k+'"></canvas></div></div>';}).join('');root.appendChild(section);byId('vapesHistoryWord').onclick=downloadVapesHistoryWord;}
-    var model=vapesHistoryModel(sheets);model.rawProviders=model.providers;if(vapesAps()){model.providers=model.providers.map(function(g){return apsFields(g,['sales','gm','qty']);});model.stores=model.stores.map(function(g){return apsFields(g,['sales']);});model.scope+=' | APS por día';}local.historyModel=model;byId('vapesHistoryScope').textContent=model.scope+' · Hasta 52 períodos disponibles (15 en mensual)';byId('vapesHistoryWord').disabled=!model.periods.length;
+    var model=vapesHistoryModel(sheets);model.rawProviders=model.providers;if(vapesAps()){model.providers=model.providers.map(function(g){return apsFields(g,['sales','gm','qty']);});model.scope+=' | APS';}local.historyModel=model;byId('vapesHistoryScope').textContent=model.scope+' · Hasta 52 períodos disponibles (15 en mensual)';byId('vapesHistoryWord').disabled=!model.periods.length;
     ['sales','gm','qty','stores'].forEach(function(metric,j){var id='vapesHistory_'+metric;try{charts[id].destroy();}catch(e){}var palette=[C.blue,C.orange,'#A5A5A5','#FFC000','#7C3AED'];var color=function(name,i){var n=norm(name);return /BNS/.test(n)?C.blue:/MYDAS/.test(n)?C.orange:/GSL/.test(n)?'#A5A5A5':/DISMO/.test(n)?'#FFC000':palette[i%palette.length];};
       var byStore=metric==='stores',series=byStore?model.stores:model.providers,field=byStore?'sales':metric,storeColors={AMPM01:C.blue,AMPM02:C.orange,AMPM03:palette[2],AMPM04:palette[4]};
       var totals=model.periods.map(function(p){return series.reduce(function(sum,g){return sum+(g[field][p]||0);},0);});
-      charts[id]=new Chart(byId(id).getContext('2d'),{type:'bar',data:{labels:model.periods.map(function(p){var m=p.match(/(\d{4})-W(\d+)/);return m?['S'+m[2],m[1]]:p;}),datasets:series.map(function(g,i){return {label:g.name,data:model.periods.map(function(p){return g[field][p]||0;}),backgroundColor:byStore?(storeColors[g.name]||palette[i%palette.length]):color(g.name,i),proBarThemeSkip:true};})},options:{responsive:true,maintainAspectRatio:false,animation:false,layout:{padding:{top:20}},interaction:{mode:'index',intersect:false},plugins:{title:{display:true,text:['Vapes Sales $','Vapes Margen $','Vapes QTY','Vapes · Venta por tienda ($)'][j]+(vapesAps()?(byStore?' · aporte al APS por día':' · APS por día'):''),color:'#000',font:{weight:'bold',size:18}},legend:{position:'bottom',labels:{color:'#000',font:{weight:'bold',size:11}}},tooltip:{callbacks:{label:function(c){return c.dataset.label+': '+(metric==='qty'?qtyf(c.raw):money(c.raw))+' · '+(totals[c.dataIndex]?(num(c.raw)/totals[c.dataIndex]*100).toFixed(1)+'%':'—');},footer:function(items){return items.length?'Total: '+(metric==='qty'?qtyf(totals[items[0].dataIndex]):money(totals[items[0].dataIndex])):'';}}}},scales:{x:{stacked:true,grid:{display:false},ticks:{color:'#000',font:{weight:'bold',size:10},maxRotation:0,autoSkip:false}},y:{stacked:true,beginAtZero:true,ticks:{color:'#000',font:{weight:'bold',size:11},callback:function(v){return metric==='qty'?qtyf(v):money(v);}}}}},plugins:[{id:'historyTotals',afterDatasetsDraw:function(chart){
+      charts[id]=new Chart(byId(id).getContext('2d'),{type:'bar',data:{labels:model.periods.map(function(p){var m=p.match(/(\d{4})-W(\d+)/);return m?['S'+m[2],m[1]]:p;}),datasets:series.map(function(g,i){return {label:g.name,data:model.periods.map(function(p){return g[field][p]||0;}),backgroundColor:byStore?(storeColors[g.name]||palette[i%palette.length]):color(g.name,i),proBarThemeSkip:true};})},options:{responsive:true,maintainAspectRatio:false,animation:false,layout:{padding:{top:20}},interaction:{mode:'index',intersect:false},plugins:{title:{display:true,text:['Vapes Sales $','Vapes Margen $','Vapes QTY','Vapes · Venta por tienda ($)'][j]+(vapesAps()?(byStore?' · aporte al APS':' · APS'):''),color:'#000',font:{weight:'bold',size:18}},legend:{position:'bottom',labels:{color:'#000',font:{weight:'bold',size:11}}},tooltip:{callbacks:{label:function(c){return c.dataset.label+': '+(metric==='qty'?qtyf(c.raw):money(c.raw))+' · '+(totals[c.dataIndex]?(num(c.raw)/totals[c.dataIndex]*100).toFixed(1)+'%':'—');},footer:function(items){return items.length?'Total: '+(metric==='qty'?qtyf(totals[items[0].dataIndex]):money(totals[items[0].dataIndex])):'';}}}},scales:{x:{stacked:true,grid:{display:false},ticks:{color:'#000',font:{weight:'bold',size:10},maxRotation:0,autoSkip:false}},y:{stacked:true,beginAtZero:true,ticks:{color:'#000',font:{weight:'bold',size:11},callback:function(v){return metric==='qty'?qtyf(v):money(v);}}}}},plugins:[{id:'historyTotals',afterDatasetsDraw:function(chart){
         var ctx=chart.ctx;ctx.save();ctx.font='bold 10px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
         function badge(lines,x,y,bg,fg){
           var width=Math.max.apply(null,lines.map(function(t){return ctx.measureText(t).width;}))+8,height=lines.length*11+4;
