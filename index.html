@@ -7643,17 +7643,14 @@ body[data-active-tab="inventario"] .invStockSearchTable tbody{padding-bottom:8px
       const list = apsOn() ? (values || []).filter(v => Number.isFinite(v)) : (values || []);
       return list.length ? list.reduce((a,b) => a+b, 0) / list.length : NaN;
     }
+    /* Venta y TX siempre sin decimales: se redondea solo al mostrar (|| 0 evita "-0"). */
     function apsMoney(v){
       const n = Number(v);
-      if(v == null || !Number.isFinite(n)) return '—';
-      const dec = Math.abs(n) < 100 ? 2 : 0;
-      return '$' + n.toLocaleString('en-US', {minimumFractionDigits:dec, maximumFractionDigits:dec});
+      return v == null || !Number.isFinite(n) ? '—' : '$' + (Math.round(n) || 0).toLocaleString('en-US');
     }
     function apsNum(v){
       const n = Number(v);
-      if(v == null || !Number.isFinite(n)) return '—';
-      const a = Math.abs(n), dec = Number.isInteger(n) || a >= 1000 ? 0 : (a < 10 ? 2 : 1);
-      return n.toLocaleString('en-US', {minimumFractionDigits:dec, maximumFractionDigits:dec});
+      return v == null || !Number.isFinite(n) ? '—' : (Math.round(n) || 0).toLocaleString('en-US');
     }
     function apsInt(v){ return apsOn() ? apsNum(v) : fmtInt(v); }
     function apsFmtMoney(v){ return apsOn() ? apsMoney(v) : fmtMoney(v); }
@@ -24344,7 +24341,7 @@ function getMonthlyTotalSeries(storeList){
         const dsDelta = (chart.data.datasets || []).find(d => d.label === 'Delta vs LY');
         const salesVal = dsSales && Array.isArray(dsSales.data) && idx >= 0 ? Number(dsSales.data[idx] || 0) : null;
         const deltaVal = dsDelta && Array.isArray(dsDelta.data) && idx >= 0 ? dsDelta.data[idx] : null;
-        const salesTxt = (salesVal == null || !Number.isFinite(Number(salesVal))) ? '—' : '$' + Number(salesVal).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+        const salesTxt = (salesVal == null || !Number.isFinite(Number(salesVal))) ? '—' : '$' + Number(salesVal).toLocaleString('en-US', {maximumFractionDigits:0});
         const deltaTxt = (deltaVal == null || !Number.isFinite(Number(deltaVal))) ? '—' : Number(deltaVal).toFixed(2);
         return `
           <div style="font-weight:800;color:#ffffff;margin-bottom:6px;white-space:nowrap">${title}</div>
@@ -25304,9 +25301,9 @@ function renderSalesBubbleChart(storeList){
                 const margin = Number(raw.margin || 0);
                 const marginPct = sales > 0 ? (margin / sales) : NaN;
                 return [
-                  `Venta: ${'$' + sales.toLocaleString('en-US')}`,
+                  `Venta: ${'$' + sales.toLocaleString('en-US', {maximumFractionDigits:0})}`,
                   `Delta vs LY: ${raw.delta == null ? '—' : Number(raw.delta).toFixed(2)}`,
-                  `Margen: ${'$' + margin.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`,
+                  `Margen: ${'$' + margin.toLocaleString('en-US', {maximumFractionDigits:0})}`,
                   `Margen %: ${Number.isFinite(marginPct) ? (marginPct * 100).toFixed(1) + '%' : '—'}`
                 ];
               }
@@ -26375,12 +26372,12 @@ function getDeliveryBubbleData(storeList, currentYm){
                 const margin = Number(raw.margin || 0);
                 const marginPct = sales > 0 ? (margin / sales) : NaN;
                 return [
-                  `Venta: ${'$' + sales.toLocaleString('en-US')}`,
+                  `Venta: ${'$' + sales.toLocaleString('en-US', {maximumFractionDigits:0})}`,
                   `Delta vs LY: ${raw.delta == null ? '—' : Number(raw.delta).toFixed(2)}`,
-                  `Margen: ${'$' + margin.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`,
+                  `Margen: ${'$' + margin.toLocaleString('en-US', {maximumFractionDigits:0})}`,
                   `Margen %: ${Number.isFinite(marginPct) ? (marginPct * 100).toFixed(1) + '%' : '—'}`,
-                  `Uber Eats: ${'$' + Number(raw.ue || 0).toLocaleString('en-US')}`,
-                  `Pedidos Ya: ${'$' + Number(raw.py || 0).toLocaleString('en-US')}`
+                  `Uber Eats: ${'$' + Number(raw.ue || 0).toLocaleString('en-US', {maximumFractionDigits:0})}`,
+                  `Pedidos Ya: ${'$' + Number(raw.py || 0).toLocaleString('en-US', {maximumFractionDigits:0})}`
                 ];
               }
             }
@@ -27287,7 +27284,6 @@ function getDeliveryBubbleData(storeList, currentYm){
 
     function formatSplitInt(v){
       const n = Number(v || 0);
-      if(apsOn() && Number.isFinite(n)) return n.toLocaleString('en-US', {minimumFractionDigits:Math.abs(n) < 100 ? 2 : 0, maximumFractionDigits:Math.abs(n) < 100 ? 2 : 0});
       return Number.isFinite(n) ? n.toLocaleString('en-US', {maximumFractionDigits:0}) : '0';
     }
 
@@ -29620,7 +29616,7 @@ const options = {
           getValueByRowYm = (dow,ym)=>monthlyDowAverage(rawValue(dow,ym),ym,[dow],dowMetric);
           totalCalculator = ym=>monthlyDowAverage(days.reduce((sum,dow)=>sum+Number(rawValue(dow,ym)||0),0),ym,days,dowMetric);
           totalLabel = 'Promedio diario';
-          if(dowMetric === 'SBF') fmtBase = fmtProm = fmtDif = value=>Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1}) : '—';
+          if(dowMetric === 'SBF') fmtBase = fmtProm = fmtDif = value=>Number.isFinite(Number(value)) ? (Math.round(Number(value)) || 0).toLocaleString('en-US') : '—';
         }
       }
       const aps = apsTableContext(tbodyId, rowNames, totalRowNames, getValueByRowYm, totalCalculator);
@@ -29718,7 +29714,7 @@ const options = {
           const rawValue = getValueByYm;
           const active = typeof getActiveDowNumbers === 'function' ? getActiveDowNumbers().map(String) : ['1','2','3','4','5','6','7'];
           getValueByYm = ym=>monthlyDowAverage(rawValue(ym),ym,days.filter(d=>active.includes(d)),dowMetric);
-          if(dowMetric === 'SBF') fmtBase = fmtProm = fmtDif = value=>Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1}) : '—';
+          if(dowMetric === 'SBF') fmtBase = fmtProm = fmtDif = value=>Number.isFinite(Number(value)) ? (Math.round(Number(value)) || 0).toLocaleString('en-US') : '—';
         }
       }
       const tbody = el(tbodyId);
@@ -42641,7 +42637,7 @@ function innovationMetaFsSummaryCurrent(rows, year, month, cutDay){
 function innovationMetaFsMoneyExact(v){
   const n = innovationMetaFsParseNum(v);
   const sign = n < 0 ? '-' : '';
-  return sign + '$' + Math.abs(n).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+  return sign + '$' + Math.abs(n).toLocaleString('en-US', {maximumFractionDigits:0});
 }
 function innovationMetaFsResolveAnchorMonth(allRows){
   const currentRaw = (typeof el === 'function' && el('currentMonth')) ? String(el('currentMonth').value || '').trim() : '';
@@ -69427,7 +69423,7 @@ body.report-mode-mensual #delivery_share_store_cards > .chartCard canvas{
   function norm(v){try{return txt(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').replace(/\s+/g,' ').trim();}catch(e){return txt(v).toUpperCase();}}
   function key(v){return norm(v).replace(/\s+/g,'');}
   function val(r,keys){for(var i=0;i<keys.length;i++){var k=keys[i];if(r&&Object.prototype.hasOwnProperty.call(r,k)&&r[k]!=null&&r[k]!== '')return r[k];}return '';}
-  function money(v){var n=num(v),s=n<0?'-':'',a=Math.abs(n);if(a>=1000000)return s+'$'+(a/1000000).toFixed(1).replace(/\.0$/,'')+'M';if(a>=1000)return s+'$'+(a/1000).toFixed(1).replace(/\.0$/,'')+'K';if(a>0&&a<100&&typeof apsOn==='function'&&apsOn())return s+'$'+a.toFixed(2);return s+'$'+Math.round(a).toLocaleString('en-US');}
+  function money(v){var n=num(v),s=n<0?'-':'',a=Math.abs(n);if(a>=1000000)return s+'$'+(a/1000000).toFixed(1).replace(/\.0$/,'')+'M';if(a>=1000)return s+'$'+(a/1000).toFixed(1).replace(/\.0$/,'')+'K';return s+'$'+Math.round(a).toLocaleString('en-US');}
   function pct(v,d){return Number.isFinite(Number(v))?Number(v).toFixed(d==null?1:d)+'%':'—';}
   function fint(v){return Math.round(num(v)).toLocaleString('en-US');}
   function nstore(v){var s=key(v);if(/^AMPM\d+$/.test(s))return 'AMPM'+String(parseInt(s.replace('AMPM',''),10)).padStart(2,'0');if(/^\d+$/.test(s))return 'AMPM'+String(parseInt(s,10)).padStart(2,'0');return s;}
@@ -73848,7 +73844,7 @@ details.planiCard > summary{cursor:pointer;font-weight:800;font-size:16px}
     cutoffInput.max=latest;cutoffInput.dataset.latest=latest;cutoffInput.disabled=!latest;if(latest&&cutoffInput.value>latest)cutoffInput.value=latest;
     const m=impactModel(rows,categories,mode,select.value,store,cutoffInput.value);
     const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    const money=n=>'$'+Number(n).toLocaleString('es-NI',{minimumFractionDigits:2,maximumFractionDigits:2});
+    const money=n=>'$'+Number(n).toLocaleString('es-NI',{maximumFractionDigits:0});
     const pct=(n,d)=>d>0?fmt(n/d*100)+'%':'—';
     select.innerHTML=m.periods.map(p=>'<option '+(p===m.chosen?'selected':'')+'>'+esc(p)+'</option>').join('');
     if(impactChart){impactChart.destroy();impactChart=null;}
@@ -73889,7 +73885,7 @@ details.planiCard > summary{cursor:pointer;font-weight:800;font-size:16px}
     if(wb!==salesWb){salesWb=wb;salesRows=wb&&typeof innovationWorkbookSheetRows==='function'?innovationWorkbookSheetRows(wb,'Regia_Pack_Sales'):[];if(wb)salesRows=resolveRegiaPackRows(salesRows);}
     const m=salesModel(salesRows,document.getElementById('regiaSalesMode').value),metric=document.getElementById('regiaSalesMetric').value;
     document.getElementById('regiaSalesStatus').textContent=m.cutoff>=campaign.start?'Ventas originales de paquetes verificadas hasta '+m.cutoff+'.'+(m.unknown?' Hay '+m.unknown+' registros con valores inválidos excluidos; el saldo requiere revisión.':''):'El archivo todavía no contiene fechas del período de seguimiento.';
-    const sum=a=>a.reduce((x,y)=>x+y,0),cash=n=>'$'+fmt(n);
+    const sum=a=>a.reduce((x,y)=>x+y,0),cash=n=>'$'+Number(n).toLocaleString('en-US',{maximumFractionDigits:0});
     document.getElementById('regiaSalesSummary').innerHTML='<table><thead><tr><th>Tienda</th><th>Compra<br>(paq. ×6)</th><th>Vendido<br>(paq.)</th><th>Pendiente<br>(paq.)</th><th>Venta $</th><th>Tienda</th><th>Pedidos Ya</th><th>Uber Eats</th><th>Delivery total</th></tr></thead><tbody>'+stores.concat('Total').map((st,i)=>{const val=a=>i===stores.length?sum(a):a[i];const channelCell=(n,q)=>'<td>'+(!m.buckets.length?'Sin datos':'<b>'+fmt(q)+' paq.</b><br>'+cash(n)+'<br><b>'+(val(m.money)>0&&Math.abs(val(m.channels.unknown))<0.000001?fmt(n/val(m.money)*100)+'%':'—')+'</b>')+'</td>';return '<tr'+(i===stores.length?' class="total"':'')+'><td>'+st+'</td><td>'+(val(m.buy)==null?'Por recibir':fmt(val(m.buy)))+'</td><td>'+ (m.buckets.length?fmt(val(m.total)):'Sin datos')+'</td><td>'+(val(m.pending)==null?'—':m.buckets.length?fmt(val(m.pending)):'Sin datos')+'</td><td>'+(m.buckets.length?cash(val(m.money)):'Sin datos')+'</td>'+['store','peya','uber'].map(k=>channelCell(val(m.channels[k]),val(m.channelQty[k]))).join('')+channelCell(val(m.channels.peya)+val(m.channels.uber),val(m.channelQty.peya)+val(m.channelQty.uber))+'</tr>';}).join('')+'</tbody></table>';
 
     renderImpact(root,wb);
@@ -74102,7 +74098,7 @@ body #regiaSalesStatus{font-size:13px;margin:12px 0;}
  'use strict';
  let source=null,scope=null,model=null,monthPinned=false,lastGeneralMonth='';
  const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const fmt=n=>n==null?'—':Number(n).toLocaleString('es-NI',{maximumFractionDigits:2}),money=n=>n==null?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n);
+ const fmt=n=>n==null?'—':Number(n).toLocaleString('es-NI',{maximumFractionDigits:2}),money=n=>n==null?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0}).format(n);
  const storeNames=['AMPM01','AMPM02','AMPM03','AMPM04'],dayNames=['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
  function monthLabel(s){return new Date(s+'-15T12:00:00Z').toLocaleDateString('es-NI',{month:'long',year:'numeric',timeZone:'UTC'});}
  function setup(){
@@ -74175,7 +74171,7 @@ body #regiaSalesStatus{font-size:13px;margin:12px 0;}
  'use strict';
  let timer,book=null,data=null,charts=[],page=0,lastModel,weekKeys=[];
  const el=id=>document.getElementById(id),escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const num=n=>n==null?'—':Number(n).toLocaleString('es-NI',{maximumFractionDigits:2}),cash=n=>n==null?'—':(n<0?'−$':'$')+Math.abs(Number(n)).toLocaleString('es-NI',{minimumFractionDigits:2,maximumFractionDigits:2}),pct=n=>n==null?'—':num(n*100)+'%',delta=n=>n==null?'Sin base':num(n)+'×';
+ const num=n=>n==null?'—':Number(n).toLocaleString('es-NI',{maximumFractionDigits:2}),cash=n=>n==null?'—':(n<0?'−$':'$')+Math.abs(Number(n)).toLocaleString('es-NI',{maximumFractionDigits:0}),pct=n=>n==null?'—':num(n*100)+'%',delta=n=>n==null?'Sin base':num(n)+'×';
  function table(headers,rows){return '<div class="promoScroll"><table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';}
  function setup(){
   if(el('promotionsPanel'))return;
